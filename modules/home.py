@@ -1448,17 +1448,73 @@ def main() -> None:
         tr("chat_placeholder"),
         key="conversation_input",
         max_chars=1500,
+        accept_audio=True,
     )
 
-    if submission and submission.strip():
-        pii_kinds = detect_pii(submission)
-        if pii_kinds and not st.session_state.get("pii_confirmed_text") == submission:
-            st.session_state["pii_pending_text"] = submission
+    typed_text = ""
+    audio_file = None
+    if submission:
+        if hasattr(submission, "text"):
+            typed_text = submission.text or ""
+            audio_file = getattr(submission, "audio", None)
+        elif isinstance(submission, str):
+            typed_text = submission
+
+    if audio_file is not None:
+        # Voice message straight from the chat input — no camera, no call
+        # dialog. Transcribed by the same ASR, then routed through the exact
+        # same guarded pipeline as typed text (PII / crisis / medical / scope).
+        if not api_key:
+            st.warning(tr("call_needs_key"))
+        else:
+            try:
+                audio_bytes = audio_file.read()
+            except Exception:
+                audio_bytes = b""
+            if audio_bytes:
+                try:
+                    with st.spinner(tr("call_thinking")):
+                        transcription = transcribe_audio(audio_bytes, api_key)
+                except DeepSeekBudgetExceeded:
+                    st.warning(tr("budget_fallback"))
+                    transcription = None
+                except DeepSeekServiceError as error:
+                    st.warning(localize_service_error(str(error)))
+                    transcription = None
+                if transcription and transcription.text.strip():
+                    st.session_state["asr_duration_ms"] += transcription.duration_ms
+                    st.session_state["pending_speech_ms"] = transcription.duration_ms
+                    try:
+                        st.session_state["pending_vocal"] = analyze_wav(audio_bytes)
+                    except Exception:
+                        st.session_state.pop("pending_vocal", None)
+                    heard = transcription.text.strip()
+                    pii_kinds = detect_pii(heard)
+                    if pii_kinds and st.session_state.get("pii_confirmed_text") != heard:
+                        # Hold the vocal payload back with the message itself —
+                        # if the user discards, its metrics must not leak onto
+                        # some later unrelated turn.
+                        st.session_state["pii_pending_text"] = heard
+                        st.session_state["pii_pending_kinds"] = pii_kinds
+                        st.session_state.pop("pending_vocal", None)
+                        st.session_state["pending_speech_ms"] = None
+                    else:
+                        # Same streaming reply path as typed text: the answer
+                        # types out in chat and is read aloud per the autoplay
+                        # setting — the voice input only changes how the user
+                        # spoke, not how the companion answers.
+                        _append_user_message(heard, api_key, live_enabled)
+                        _attach_speech_metric(heard, transcription.duration_ms)
+                    st.rerun()
+    elif typed_text and typed_text.strip():
+        pii_kinds = detect_pii(typed_text)
+        if pii_kinds and not st.session_state.get("pii_confirmed_text") == typed_text:
+            st.session_state["pii_pending_text"] = typed_text
             st.session_state["pii_pending_kinds"] = pii_kinds
         else:
             st.session_state.pop("pii_pending_text", None)
             st.session_state.pop("pii_pending_kinds", None)
-            _append_user_message(submission, api_key, live_enabled)
+            _append_user_message(typed_text, api_key, live_enabled)
         st.rerun()
 
     pending_pii = st.session_state.get("pii_pending_text")
