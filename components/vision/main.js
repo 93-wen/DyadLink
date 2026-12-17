@@ -306,6 +306,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     ".dlv-mutebadge",
     ".dlv-mesh",
     ".dlv-fps",
+    ".dlv-lat",
     ".dlv-vstate",
     ".dlv-pause",
     ".dlv-drawer-toggle",
@@ -384,6 +385,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
   let pcmTotal = 0;
   let pcmTapOk = false;
   let replyAudio = null;
+  let replyIncomplete = false;
+  let lastPingTs = 0;
+  let segQueue = [];
+  let segPlaying = false;
+  let loadedSegCount = 0;
   let lastReplyId = null;
   let pendingReply = null;
   let spkGain = null;
@@ -397,6 +403,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
     speechStartSample: 0,
     awaitingReply: false,
     awaitingSince: 0,
+    rmsRing: [],
+    floorT: 0,
+    voicedTicks: 0,
+    unvoicedTicks: 0,
   };
 
   function setStatus(msg) {
@@ -421,6 +431,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
   const meshCanvas = els[".dlv-mesh"];
   const meshCtx = meshCanvas ? meshCanvas.getContext("2d") : null;
   const fpsEl = els[".dlv-fps"];
+  const latEl = els[".dlv-lat"];
   const vstateEl = els[".dlv-vstate"];
   const pauseEl = els[".dlv-pause"];
   const meters = {};
@@ -662,6 +673,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
     for (const key of Object.keys(meters)) setMeter(key, 0, "--");
     if (fpsEl) fpsEl.textContent = "-- FPS";
+    if (latEl) {
+      latEl.textContent = "";
+      latEl.classList.remove("ok", "slow");
+      latEl.title = "";
+    }
     fpsCount = 0;
     lastVoiceT = 0;
     if (vstateEl) {
@@ -928,7 +944,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
           const queued = pendingReply;
           pendingReply = null;
           setTimeout(() => {
-            if (running) playReply(queued);
+            if (running) loadedSegCount = playReply(queued, 0);
           }, 700);
         }
       } else {
@@ -967,6 +983,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
 
     let rms = null;
+    let voice = 0;
     let faceFound = false;
     let landmarks = null;
     if (analyser && audioBuf) {
@@ -974,6 +991,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
       let sum = 0;
       for (let i = 0; i < audioBuf.length; i++) sum += audioBuf[i] * audioBuf[i];
       rms = Math.sqrt(sum / audioBuf.length);
+      // Pitch periodicity is only worth computing when there's audible
+      // energy; silence scores zero either way.
+      if (rms != null && rms > 0.006) {
+        voice = periodicityScore(audioBuf, audioCtx.sampleRate);
+      }
     }
 
     let jaw = null;
@@ -1064,14 +1086,35 @@ function createSession(root, parentElement, cfg, setStateValue) {
       avatar.setUserSmile(smile);
       avatar.setUserSpeaking(micOn && vad.inSpeech);
     }
+    // While the companion's turn is active (waiting for the reply or the
+    // reply playing), the mic hears silence-that-is-ours or TTS echo — not
+    // the user. Nulling rms/pitch keeps those frames out of the user's
+    // pause/silence metrics instead of counting the reply wait as the
+    // user being silent.
+    const aiTurn = vad.awaitingReply || !!(replyAudio && !replyAudio.paused);
     samples.push({
-      t, rms, jaw, blink, pitch, yaw, roll,
+      t,
+      rms: aiTurn ? null : rms,
+      jaw, blink,
+      pitch: aiTurn ? null : pitch,
+      yaw, roll,
       smileL, smileR, frown, brow, mouthL, mouthR,
       gazeD, gazeU, gazeL, gazeR,
     });
     if (callMode) {
-      vadUpdate(rms, t);
+      vadUpdate(rms, t, voice);
       callCaption();
+      // While a reply is in flight, ping the server so fragment reruns
+      // drain the progressive pipeline and push audio segments as they
+      // land. Only fires during the wait — no idle rerun churn.
+      if (replyIncomplete && t - vad.awaitingSince > 45000) {
+        // The turn pipeline is stuck or dead: stop polling.
+        replyIncomplete = false;
+      }
+      if ((vad.awaitingReply || replyIncomplete) && t - lastPingTs > 500) {
+        lastPingTs = t;
+        setStateValue("reply_ping", { ts: Date.now() });
+      }
     }
   }
 
@@ -1109,6 +1152,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
     replyAnalyser = null;
     if (avatar) avatar.setAnalyser(null);
     pendingReply = null;
+    for (const queuedUrl of segQueue) URL.revokeObjectURL(queuedUrl);
+    segQueue = [];
+    segPlaying = false;
+    replyIncomplete = false;
     pcmChunks = [];
     pcmTotal = 0;
     pcmTapOk = false;
@@ -1171,10 +1218,42 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
   }
 
-  function vadUpdate(rms, t) {
+  // Normalized autocorrelation over the speech pitch range (75-400 Hz):
+  // voiced speech (vowels, tonal syllables) peaks ~0.5-0.95, while fans,
+  // traffic, music and other broadband noise stay below ~0.3. This is the
+  // voice/noise discriminator the RMS-only VAD was missing.
+  function periodicityScore(buf, sampleRate) {
+    const minLag = Math.max(24, Math.floor(sampleRate / 400));
+    const maxLag = Math.min(Math.floor(sampleRate / 75), (buf.length >> 1) - 1);
+    const n = Math.min(896, buf.length - maxLag - 1);
+    if (n < 256) return 0;
+    let e0 = 0;
+    for (let i = 0; i < n; i++) e0 += buf[i] * buf[i];
+    if (e0 < 1e-7) return 0;
+    let best = 0;
+    for (let lag = minLag; lag <= maxLag; lag += 2) {
+      let sum = 0;
+      let el = 0;
+      for (let i = 0; i < n; i++) {
+        sum += buf[i] * buf[i + lag];
+        el += buf[i + lag] * buf[i + lag];
+      }
+      const denom = Math.sqrt(e0 * el);
+      if (denom > 0) {
+        const v = sum / denom;
+        if (v > best) best = v;
+      }
+    }
+    return best;
+  }
+
+  function vadUpdate(rms, t, voice) {
     if (!pcmTapOk || !audioCtx || !running) return;
     if (vad.awaitingReply) {
-      if (t - vad.awaitingSince > 45000) vad.awaitingReply = false;
+      if (t - vad.awaitingSince > 45000) {
+        vad.awaitingReply = false;
+        replyIncomplete = false;
+      }
       return;
     }
     if (replyAudio && !replyAudio.paused) {
@@ -1193,6 +1272,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
           }
           if (replyAudio._url) URL.revokeObjectURL(replyAudio._url);
           replyAudio = null;
+          for (const queuedUrl of segQueue) URL.revokeObjectURL(queuedUrl);
+          segQueue = [];
+          segPlaying = false;
+          replyIncomplete = false;
           vad.bargeTicks = 0;
         }
       } else {
@@ -1201,20 +1284,39 @@ function createSession(root, parentElement, cfg, setStateValue) {
       if (replyAudio && !replyAudio.paused) return;
     }
     if (rms == null || !isFinite(rms)) return;
-    const thr = Math.max(vad.noise * 3.0, 0.01);
+    // Rolling noise floor: 20th percentile of the last ~4s of RMS values,
+    // refreshed continuously — even mid-speech, because speech is bursty
+    // and the low percentile still tracks the noise underneath. Sustained
+    // noise (fan, TV, traffic) becomes the new floor within seconds
+    // instead of being mistaken for speech forever.
+    vad.rmsRing.push(rms);
+    if (vad.rmsRing.length > 120) vad.rmsRing.shift();
+    if (vad.rmsRing.length >= 30 && t - (vad.floorT || 0) > 330) {
+      vad.floorT = t;
+      const sorted = [...vad.rmsRing].sort((a, b) => a - b);
+      vad.noise = clamp(sorted[Math.floor(sorted.length * 0.2)] * 1.5, 0.002, 0.12);
+    }
+    const thr = Math.max(vad.noise * 2.2, 0.01);
     const loud = rms > thr;
+    const voiced = (voice || 0) > 0.35;
     if (!vad.inSpeech) {
-      vad.noise = clamp(vad.noise * 0.97 + Math.min(rms, thr) * 0.03, 0.002, 0.08);
       if (loud) {
         vad.inSpeech = true;
         vad.speechTicks = 1;
         vad.silenceTicks = 0;
+        vad.voicedTicks = voiced ? 1 : 0;
+        vad.unvoicedTicks = voiced ? 0 : 1;
         vad.speechStartSample = Math.max(
           0,
           pcmTotal - Math.floor(audioCtx.sampleRate * 0.2),
         );
       }
       return;
+    }
+    if (voiced) {
+      vad.voicedTicks += 1;
+    } else {
+      vad.unvoicedTicks += 1;
     }
     if (loud) {
       vad.speechTicks += 1;
@@ -1224,22 +1326,59 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
     const speechMs = vad.speechTicks * TICK_MS;
     const silenceMs = vad.silenceTicks * TICK_MS;
+    // Noise abort: sustained loudness with essentially no voicing is noise
+    // masquerading as speech. Real speech is mostly voiced (vowels carry
+    // every syllable); unvoiced consonants never dominate for a full
+    // second. Drop the false start instead of emitting noise to the ASR.
+    const voiceTicks = vad.voicedTicks + vad.unvoicedTicks;
+    const voicedFrac = voiceTicks ? vad.voicedTicks / voiceTicks : 0;
+    if (speechMs >= 700 && speechMs < 15000 && voicedFrac < 0.12) {
+      vad.inSpeech = false;
+      vad.speechTicks = 0;
+      vad.silenceTicks = 0;
+      vad.speechStartSample = 0;
+      return;
+    }
     const durS = (pcmTotal - vad.speechStartSample) / audioCtx.sampleRate;
     if ((silenceMs >= 1000 && speechMs >= 350) || durS >= 15) {
-      emitUtterance();
+      // Same gate at emission: don't upload noise clips to the ASR.
+      if (voicedFrac >= 0.15) {
+        emitUtterance();
+      } else {
+        vad.inSpeech = false;
+        vad.speechTicks = 0;
+        vad.silenceTicks = 0;
+        vad.speechStartSample = 0;
+      }
     }
   }
 
   function emitUtterance() {
+    const trailingSilenceTicks = vad.silenceTicks;
     vad.inSpeech = false;
     vad.speechTicks = 0;
     vad.silenceTicks = 0;
     if (!pcmTapOk || !audioCtx) return;
-    const endSample = pcmTotal;
+    // The VAD only fires after ~1s of trailing silence, which is turn-end
+    // silence, not speech. Cut it from the clip (less audio to transcribe,
+    // faster ASR) keeping a small margin so word tails are not clipped.
+    const trimS = Math.max(0, (trailingSilenceTicks * TICK_MS - 250) / 1000);
+    const endSample = Math.max(
+      vad.speechStartSample + Math.floor(audioCtx.sampleRate * 0.2),
+      pcmTotal - Math.floor(trimS * audioCtx.sampleRate),
+    );
     const startSample = Math.max(
       0,
       Math.min(vad.speechStartSample, endSample - audioCtx.sampleRate * 16),
     );
+    // The same trailing frames must not count as a within-speech pause.
+    for (let k = 0; k < trailingSilenceTicks && k < samples.length; k++) {
+      const frame = samples[samples.length - 1 - k];
+      if (frame) {
+        frame.rms = null;
+        frame.pitch = null;
+      }
+    }
     let total = 0;
     const parts = [];
     for (const c of pcmChunks) {
@@ -1264,6 +1403,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     const wav = encodeWavPcm16(pcm16, 16000);
     vad.awaitingReply = true;
     vad.awaitingSince = performance.now();
+    vad.turnSentAt = performance.now() - trailingSilenceTicks * TICK_MS;
     vad.speechStartSample = 0;
     setStatus(L.call_waiting || "Sent — waiting for reply…");
     setStateValue("utterance", {
@@ -1316,49 +1456,106 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
   }
 
-  function playReply(reply) {
-    lastReplyId = reply.id;
+  function updateLatency(ms, timings) {
+    if (!latEl) return;
+    latEl.textContent = `REPLY ${(ms / 1000).toFixed(1)}s`;
+    latEl.classList.toggle("ok", ms <= 3000);
+    latEl.classList.toggle("slow", ms > 4500);
+    if (timings) {
+      const parts = [];
+      if (timings.asr_ms) parts.push(`asr ${(timings.asr_ms / 1000).toFixed(1)}s`);
+      if (timings.llm_ms) parts.push(`llm ${(timings.llm_ms / 1000).toFixed(1)}s`);
+      if (timings.tts_ms) parts.push(`tts ${(timings.tts_ms / 1000).toFixed(1)}s`);
+      if (parts.length) latEl.title = parts.join(" + ");
+    }
+  }
+
+  function b64ToUrl(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
+  }
+
+  function stopReplyAudio() {
+    if (!replyAudio) return;
+    try {
+      replyAudio.pause();
+    } catch (err) {
+      /* ignore */
+    }
+    if (replyAudio._url) URL.revokeObjectURL(replyAudio._url);
+    replyAudio = null;
+  }
+
+  function pumpSegments() {
+    if (segPlaying || !segQueue.length) return;
+    segPlaying = true;
+    const url = segQueue.shift();
+    stopReplyAudio();
+    replyAudio = new Audio(url);
+    replyAudio._url = url;
+    routeReplyAudio(replyAudio);
+    replyAudio.onended = () => {
+      URL.revokeObjectURL(url);
+      replyAudio = null;
+      segPlaying = false;
+      pumpSegments();
+      if (!segQueue.length && running) callCaption();
+    };
+    replyAudio.onerror = () => {
+      URL.revokeObjectURL(url);
+      replyAudio = null;
+      segPlaying = false;
+      // A broken segment skips ahead instead of killing the whole reply.
+      pumpSegments();
+    };
+    if (vad.turnSentAt) {
+      updateLatency(performance.now() - vad.turnSentAt, pumpSegments._timings);
+      vad.turnSentAt = 0;
+    }
+    const p = replyAudio.play();
+    if (p && p.catch) p.catch(() => {});
+  }
+
+  function enqueueSegments(b64s, timings) {
+    if (!b64s.length) return;
+    try {
+      pumpSegments._timings = timings || pumpSegments._timings;
+      for (const b64 of b64s) segQueue.push(b64ToUrl(b64));
+      pumpSegments();
+    } catch (err) {
+      /* ignore */
+    }
+  }
+
+  function playReply(reply, startIndex) {
+    // Progressive turns reuse one reply id and push growing segment lists;
+    // ``startIndex`` marks how many were already queued for this id.
     vad.awaitingReply = false;
+    replyIncomplete = !reply.done;
     let txt = reply.text || "";
     if (txt.length > 600) txt = `${txt.slice(0, 597)}…`;
-    setCaption(txt || L.call_error || "");
-    if (reply.audio_b64) {
-      try {
-        const bin = atob(reply.audio_b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        const url = URL.createObjectURL(new Blob([bytes], { type: "audio/mpeg" }));
-        if (replyAudio) {
-          try {
-            replyAudio.pause();
-          } catch (err) {
-            /* ignore */
-          }
-          if (replyAudio._url) URL.revokeObjectURL(replyAudio._url);
-        }
-        replyAudio = new Audio(url);
-        replyAudio._url = url;
-        routeReplyAudio(replyAudio);
-        replyAudio.onended = () => {
-          URL.revokeObjectURL(url);
-          replyAudio = null;
-          if (running) callCaption();
-        };
-        replyAudio.onerror = () => {
-          URL.revokeObjectURL(url);
-          replyAudio = null;
-          if (running) callCaption();
-        };
-        const p = replyAudio.play();
-        if (p && p.catch) p.catch(() => {});
-      } catch (err) {
-        /* ignore */
+    if (txt) setCaption(txt);
+    const segments = Array.isArray(reply.audio_segments)
+      ? reply.audio_segments.filter(Boolean)
+      : [];
+    const b64s = segments.length ? segments : reply.audio_b64 && startIndex === 0 ? [reply.audio_b64] : [];
+    const fresh = segments.length ? b64s.slice(startIndex) : b64s;
+    if (fresh.length) {
+      enqueueSegments(fresh, reply.timings);
+    } else if (!b64s.length && startIndex === 0) {
+      if (vad.turnSentAt) {
+        updateLatency(performance.now() - vad.turnSentAt, reply.timings);
+        vad.turnSentAt = 0;
       }
-    } else if (running) {
-      setTimeout(() => {
-        if (running && !vad.awaitingReply) callCaption();
-      }, 5000);
+      if (running) {
+        setTimeout(() => {
+          if (running && !vad.awaitingReply) callCaption();
+        }, 5000);
+      }
     }
+    return segments.length || (reply.audio_b64 ? 1 : 0);
   }
 
   function applyLabels() {
@@ -1373,14 +1570,26 @@ function createSession(root, parentElement, cfg, setStateValue) {
     if (L2 && Object.keys(L2).length) L = L2;
     applyLabels();
     const reply = newCfg ? newCfg.call_reply : null;
-    if (reply && reply.id != null && reply.id !== lastReplyId) {
-      if (running) {
-        playReply(reply);
-      } else {
-        // e.g. the opening greeting arrives while the camera permission
-        // prompt is still open — hold it until the call is live.
+    if (reply && reply.id != null) {
+      if (reply.id !== lastReplyId) {
+        // New reply: reset progressive bookkeeping, queue from the start.
         lastReplyId = reply.id;
-        pendingReply = reply;
+        loadedSegCount = 0;
+        if (running) {
+          loadedSegCount = playReply(reply, 0);
+        } else {
+          // e.g. the opening greeting arrives while the camera permission
+          // prompt is still open — hold it until the call is live.
+          pendingReply = reply;
+        }
+      } else if (running) {
+        // Same id again: a progressive turn published more segments.
+        const segments = Array.isArray(reply.audio_segments)
+          ? reply.audio_segments.filter(Boolean)
+          : [];
+        if (segments.length > loadedSegCount || reply.done) {
+          loadedSegCount = playReply(reply, loadedSegCount);
+        }
       }
     }
   }
@@ -1397,6 +1606,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
       if (replyAudio._url) URL.revokeObjectURL(replyAudio._url);
       replyAudio = null;
     }
+    for (const queuedUrl of segQueue) URL.revokeObjectURL(queuedUrl);
+    segQueue = [];
+    segPlaying = false;
+    replyIncomplete = false;
     cleanupMedia();
     setAvatarState("ended");
     const payload = computeFeatures(samples);
@@ -1447,7 +1660,8 @@ function createSession(root, parentElement, cfg, setStateValue) {
       if (f.blink != null && isFinite(f.blink)) blinkVals.push(f.blink);
     }
     out.face_ratio = r3(jawVals.length / n);
-    out.has_audio = rmsVals.length > n * 0.5;
+    // Enough usable (non-AI-turn) audio frames to trust the envelope stats.
+    out.has_audio = rmsVals.length > Math.min(n * 0.5, 30);
 
     // ---------- audio envelope (mirrors modules/audio_features.py) ----------
     let floor = null;
@@ -1459,8 +1673,9 @@ function createSession(root, parentElement, cfg, setStateValue) {
       floor = Math.max(Math.min(noise * 2.5, peak * 0.3), 0.008);
       voicedFlags = s.map((f) => (f.rms != null ? f.rms > floor : null));
       const voicedCount = voicedFlags.filter((v) => v === true).length;
-      out.voiced_ratio = r3(voicedCount / n);
-      if (voicedCount / n >= 0.05) {
+      const userFrames = voicedFlags.filter((v) => v != null).length;
+      out.voiced_ratio = userFrames ? r3(voicedCount / userFrames) : 0;
+      if (userFrames && voicedCount / userFrames >= 0.05) {
         const hop = TICK_MS / 1000;
         let pauses = 0;
         let pauseLens = [];
@@ -1482,7 +1697,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
         }
         out.silence_ratio = r3(1 - out.voiced_ratio);
         out.pause_count = pauses;
-        out.pause_per_min = Math.round((pauses / (durationS / 60)) * 10) / 10;
+        // Pauses per minute of the user's own speaking time — AI-turn
+        // frames are null and excluded, so reply latency can't inflate this.
+        const userMin = (userFrames * (TICK_MS / 1000)) / 60;
+        out.pause_per_min = userMin > 0 ? Math.round((pauses / userMin) * 10) / 10 : 0;
         out.mean_pause_s =
           Math.round((pauseLens.length ? pauseLens.reduce((a, b) => a + b, 0) / pauseLens.length : 0) * 100) / 100;
         if (pauseLens.length) {

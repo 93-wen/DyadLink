@@ -578,6 +578,7 @@ def generate_reply_stream(
     response_language: str = "Traditional Chinese",
     empathy: bool = False,
     meta: dict[str, int] | None = None,
+    voice: bool = False,
 ):
     """Streaming variant of ``generate_reply`` — yields content deltas.
 
@@ -588,13 +589,13 @@ def generate_reply_stream(
     """
     _check_budget()
     request_messages, model = _build_reply_request(
-        messages, user_turns, response_language, empathy
+        messages, user_turns, response_language, empathy, voice
     )
     body = {
         "model": model,
         "messages": request_messages,
         "temperature": 0.35,
-        "max_tokens": 320,
+        "max_tokens": 160 if voice else 320,
         "response_format": {"type": "text"},
         "thinking": {"type": "disabled"},
         "safety_check": {"level": "high"},

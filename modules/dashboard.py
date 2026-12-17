@@ -29,7 +29,7 @@ _USER_COPY = {
             "就像本人分享日常，再由熟悉你的人補上一份問卷，研究團隊便多一個角度。"
             "這項研究比較的是問卷資料是否取得。"
         ),
-        "academic_toggle": "🔬 給評審／研究者看｜研究依據（點擊展開）",
+        "academic_toggle": "給評審／研究者看｜研究依據（點擊展開）",
         "academic_heading": "研究依據",
         "academic_values": (
             "**M2：0.680 → 加入配對資料可得性：0.733 → M3：0.758**\n\n"
@@ -60,7 +60,7 @@ _USER_COPY = {
             "就像本人分享日常，再由熟悉你的人补上一份问卷，研究团队便多一个角度。"
             "这项研究比较的是问卷资料是否取得。"
         ),
-        "academic_toggle": "🔬 给评委／研究者看｜研究依据（点击展开）",
+        "academic_toggle": "给评委／研究者看｜研究依据（点击展开）",
         "academic_heading": "研究依据",
         "academic_values": (
             "**M2：0.680 → 加入配对资料可得性：0.733 → M3：0.758**\n\n"
@@ -93,7 +93,7 @@ _USER_COPY = {
             "who knows them, researchers get another perspective. The study compared whether "
             "paired data were available."
         ),
-        "academic_toggle": "🔬 For judges and researchers · Study details (expand)",
+        "academic_toggle": "For judges and researchers · Study details (expand)",
         "academic_heading": "Research basis",
         "academic_values": (
             "**M2: 0.680 → with paired-data availability: 0.733 → M3: 0.758**\n\n"

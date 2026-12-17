@@ -51,6 +51,13 @@ from modules.ui import render_brand
 from modules.vision_component import mount_vision_observer
 from modules.vision_session import record_result, sync_captures
 from modules.tts_service import TTSError, autoplay_audio_html, synthesize_speech
+from modules.voice_turn import (
+    drop_turn,
+    get_turn,
+    register_turn,
+    run_voice_turn,
+    start_background,
+)
 
 
 MOCK_QUESTION_KEYS = (
@@ -276,6 +283,43 @@ def _append_user_message(
         st.session_state["chat_completed"] = False
         return
 
+    if live_enabled and api_key and voice:
+        # Voice turns generate asynchronously: the LLM streams on a
+        # background thread while each finished sentence is synthesised
+        # in parallel. The browser polls with lightweight pings while it
+        # waits, and ``_drain_voice_turn`` pushes audio segments to the
+        # call UI as they land — the first sentence typically starts
+        # playing while the model is still writing the second. Guarded
+        # paths above stay synchronous; so does the typed path.
+        meta: dict[str, int] = {}
+        messages_snapshot = [
+            dict(message) for message in st.session_state["chat_messages"]
+        ]
+        stream = generate_reply_stream(
+            api_key,
+            messages_snapshot,
+            user_turns,
+            response_language=get_response_language(),
+            empathy=empathy_active,
+            meta=meta,
+            voice=True,
+        )
+        tts_voice = get_tts_voice(get_speech_language())
+        turn_key = f"vt-{time.time_ns()}"
+        state = register_turn(turn_key)
+
+        def _work() -> None:
+            run_voice_turn(
+                state,
+                stream,
+                lambda sentence: synthesize_speech(sentence, tts_voice),
+                meta=meta,
+            )
+
+        start_background(_work)
+        _schedule_informant_report(api_key, live_enabled, user_turns)
+        return {"async": True, "turn_key": turn_key}
+
     if live_enabled and api_key:
         try:
             result = generate_reply(
@@ -317,7 +361,11 @@ def _append_user_message(
         len(st.session_state["chat_messages"]) - 1
     )
     st.session_state["chat_completed"] = False
+    if voice:
+        _schedule_informant_report(api_key, live_enabled, user_turns)
+        return None
     _maybe_generate_informant_report(api_key, live_enabled, user_turns)
+    return None
 
 
 def _complete_pending_reply(
@@ -403,6 +451,75 @@ def _complete_pending_reply(
     st.session_state["chat_completed"] = False
     _maybe_generate_informant_report(api_key, live_enabled, user_turns)
     st.rerun()
+
+
+def _schedule_informant_report(
+    api_key: str | None,
+    live_enabled: bool,
+    user_turns: int,
+) -> None:
+    """Voice-path informant report: generate off the reply critical path.
+
+    Same cadence rules as ``_maybe_generate_informant_report``, but the LLM
+    call runs on the voice thread pool and the result is folded into session
+    state by ``_drain_informant_reports`` on a later rerun — the caller is
+    already listening to the reply by then.
+    """
+    if not live_enabled or not api_key:
+        return
+    if user_turns < INFORMANT_REPORT_INTERVAL:
+        return
+    if user_turns % INFORMANT_REPORT_INTERVAL != 0:
+        return
+    if st.session_state.get("informant_report_turn") == user_turns:
+        return
+    pending = st.session_state.setdefault("_pending_reports", [])
+    if any(not item["future"].done() for item in pending):
+        return
+    messages_snapshot = [dict(message) for message in st.session_state["chat_messages"]]
+    language = get_response_language()
+    sensor_context = sensor_context_text()
+    key = api_key
+
+    def _work() -> dict:
+        return generate_informant_summary(
+            key,
+            messages_snapshot,
+            response_language=language,
+            sensor_context=sensor_context,
+        )
+
+    pending.append({"turn": user_turns, "future": start_background(_work)})
+    # Mark immediately so concurrent reruns don't schedule duplicates; a
+    # failed generation simply skips this round (best effort, fails open).
+    st.session_state["informant_report_turn"] = user_turns
+
+
+def _drain_informant_reports(wait: bool = False) -> None:
+    """Fold finished background informant reports into session state."""
+    pending = st.session_state.get("_pending_reports")
+    if not pending:
+        return
+    remaining = []
+    for item in pending:
+        future = item["future"]
+        if not future.done() and not wait:
+            remaining.append(item)
+            continue
+        try:
+            report = future.result(timeout=20 if wait else 0)
+        except Exception:
+            continue
+        if isinstance(report, dict) and report.get("summary"):
+            total_tokens = report.get("total_tokens")
+            if type(total_tokens) is int and total_tokens >= 0:
+                st.session_state["deepseek_usage_tokens"] += total_tokens
+            st.session_state["informant_report"] = {
+                "turn": item["turn"],
+                "generated_at": time.time(),
+                **report,
+            }
+    st.session_state["_pending_reports"] = remaining
 
 
 def _generate_informant_report(
@@ -717,6 +834,9 @@ def _call_reply_payload(
     reply_id: object,
     text: str,
     audio_bytes: bytes | None = None,
+    audio_segments: list[bytes] | None = None,
+    timings: dict[str, int] | None = None,
+    done: bool = True,
 ) -> dict[str, object]:
     return {
         "id": reply_id,
@@ -726,6 +846,15 @@ def _call_reply_payload(
             if audio_bytes
             else None
         ),
+        "audio_segments": (
+            [base64.b64encode(segment).decode("ascii") for segment in audio_segments]
+            if audio_segments
+            else None
+        ),
+        "timings": timings or None,
+        # Progressive voice turns push the same id repeatedly with growing
+        # segment lists; ``done`` tells the component it can stop polling.
+        "done": done,
     }
 
 
@@ -799,6 +928,7 @@ def _handle_call_utterance(
         _reply(tr("call_needs_key"))
         return
 
+    turn_t0 = time.perf_counter()
     try:
         with st.spinner(tr("call_thinking")):
             transcription = transcribe_audio(audio_bytes, api_key)
@@ -808,6 +938,7 @@ def _handle_call_utterance(
     except DeepSeekServiceError as error:
         _reply(localize_service_error(str(error)))
         return
+    asr_ms = int((time.perf_counter() - turn_t0) * 1000)
 
     st.session_state["asr_duration_ms"] += transcription.duration_ms
     st.session_state["pending_speech_ms"] = transcription.duration_ms
@@ -816,12 +947,25 @@ def _handle_call_utterance(
     except Exception:
         st.session_state.pop("pending_vocal", None)
 
-    # Call mode needs the reply synchronously (it feeds TTS right away),
-    # so this path skips the typed-chat streaming deferral.
-    _append_user_message(
+    # Live voice turns generate asynchronously: guards and the user-message
+    # bookkeeping run synchronously inside _append_user_message, then the
+    # LLM+TTS pipeline continues on a background thread. This fragment run
+    # ends immediately; the browser's reply pings drive the reruns that
+    # push audio segments as they land (_drain_voice_turn).
+    voice_turn_result = _append_user_message(
         transcription.text, api_key, live_enabled, defer_reply=False, voice=True
     )
     _attach_speech_metric(transcription.text, transcription.duration_ms)
+
+    if voice_turn_result and voice_turn_result.get("async"):
+        st.session_state["_active_voice_turn"] = {
+            "key": voice_turn_result["turn_key"],
+            "utterance_id": utterance_id,
+            "asr_ms": asr_ms,
+            "t0": turn_t0,
+            "pushed_segments": 0,
+        }
+        return
 
     reply_message = st.session_state["chat_messages"][-1]
     if reply_message.get("role") != "assistant":
@@ -832,16 +976,123 @@ def _handle_call_utterance(
     st.session_state["tts_autoplay_pending"] = None
     reply_text = reply_message.get("content") or ""
     reply_lang = reply_message.get("speech_language") or get_speech_language()
+    segments: list[bytes] = []
     reply_audio = None
+    if not segments:
+        # Fallbacks (local demo, guard refusals, TTS failures) still speak
+        # via one whole-text synthesis.
+        try:
+            with st.spinner(tr("speaking")):
+                reply_audio = synthesize_speech(
+                    reply_text,
+                    get_tts_voice(reply_lang),
+                )
+        except TTSError:
+            pass
+    timings = {
+        "asr_ms": asr_ms,
+        "llm_ms": int((voice_turn_result or {}).get("llm_ms") or 0),
+        "tts_ms": int((voice_turn_result or {}).get("tts_ms") or 0),
+        "server_ms": int((time.perf_counter() - turn_t0) * 1000),
+    }
+    _reply_payload = _call_reply_payload(
+        utterance_id, reply_text, reply_audio,
+        audio_segments=segments or None, timings=timings,
+    )
+    st.session_state["call_reply"] = _reply_payload
     try:
-        with st.spinner(tr("speaking")):
-            reply_audio = synthesize_speech(
-                reply_text,
-                get_tts_voice(reply_lang),
+        st.rerun(scope="fragment")
+    except StreamlitInvalidLayoutContextError:
+        st.rerun()
+
+
+def _drain_voice_turn() -> None:
+    """Push progress of the asynchronous voice turn into the call UI.
+
+    Runs on every dialog-fragment rerun. While a turn is in flight the
+    browser posts lightweight pings (only while it waits), and each ping
+    rerun lands here: newly finished audio segments are appended to the
+    ``call_reply`` payload under the same reply id, so playback starts
+    with the first sentence instead of the complete reply.
+    """
+    active = st.session_state.get("_active_voice_turn")
+    if not active:
+        return
+    state = get_turn(active["key"])
+    if state is None:
+        st.session_state.pop("_active_voice_turn", None)
+        return
+    snap = state.snapshot()
+    pushed = int(active.get("pushed_segments") or 0)
+    segments = snap["segments"]
+    new_segments = segments[pushed:]
+    text = (snap["final_text"] or snap["text"] or "").strip()
+
+    if new_segments or (snap["done"] and not active.get("finalized")):
+        timings = {
+            "asr_ms": int(active.get("asr_ms") or 0),
+            "llm_ms": int(snap["llm_ms"] or 0),
+            "tts_ms": int(snap["tts_ms"] or 0),
+            "server_ms": int((time.perf_counter() - active["t0"]) * 1000),
+        }
+        st.session_state["call_reply"] = _call_reply_payload(
+            active["utterance_id"],
+            text,
+            audio_segments=segments or None,
+            timings=timings,
+            done=bool(snap["done"]),
+        )
+        active["pushed_segments"] = len(segments)
+
+    if snap["done"] and not active.get("finalized"):
+        active["finalized"] = True
+        error = snap["error"]
+        final_text = (snap["final_text"] or "").strip()
+        if error is not None and not final_text:
+            # Partial replies are still coherent — sentences complete as
+            # units — so a truncated answer beats a generic fallback.
+            final_text = (snap["text"] or "").strip()
+        if not final_text:
+            if isinstance(error, DeepSeekBudgetExceeded):
+                st.session_state["input_error"] = tr("budget_fallback")
+            elif error is not None:
+                st.session_state["input_error"] = localize_service_error(str(error))
+            final_text = _mock_reply(st.session_state["user_turns"])
+            mode = "local-fallback"
+            # The fallback text never went through TTS; speak it whole.
+            try:
+                audio = synthesize_speech(
+                    final_text, get_tts_voice(get_speech_language())
+                )
+            except TTSError:
+                audio = None
+            payload = dict(st.session_state.get("call_reply") or {})
+            payload["text"] = final_text
+            payload["audio_b64"] = (
+                base64.b64encode(audio).decode("ascii") if audio else None
             )
-    except TTSError:
-        pass
-    _reply(reply_text, reply_audio)
+            payload["done"] = True
+            st.session_state["call_reply"] = payload
+        else:
+            mode = "deepseek"
+        total_tokens = snap["total_tokens"]
+        if type(total_tokens) is int and total_tokens >= 0:
+            st.session_state["deepseek_usage_tokens"] += total_tokens
+        if mode == "deepseek" and contains_disallowed_content(final_text):
+            final_text = tr("scope_refusal")
+            mode = "scope-guard"
+        st.session_state["chat_messages"].append(
+            {
+                "role": "assistant",
+                "content": final_text,
+                "mode": mode,
+                "speech_language": get_speech_language(),
+            }
+        )
+        st.session_state["tts_autoplay_pending"] = None
+        st.session_state["chat_completed"] = False
+        drop_turn(active["key"])
+        st.session_state.pop("_active_voice_turn", None)
 
 
 def _vision_dialog_body() -> None:
@@ -853,6 +1104,8 @@ def _vision_dialog_body() -> None:
     """
     voice_only = st.session_state.get("call_kind") == "voice"
     _drain_observation_notes()
+    _drain_informant_reports()
+    _drain_voice_turn()
     vision_error = st.session_state.pop("vision_error", None)
     if vision_error == "too_short":
         st.warning(tr("mm_error_too_short"))
@@ -892,6 +1145,8 @@ def _vision_dialog_body() -> None:
 def main() -> None:
     _initialize_state()
     _drain_observation_notes()
+    _drain_informant_reports()
+    _drain_voice_turn()
     sync_browser_history()
     sync_captures()
     api_key = get_api_key()

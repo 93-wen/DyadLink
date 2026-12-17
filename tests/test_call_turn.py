@@ -31,7 +31,25 @@ def test_call_reply_payload_shape() -> None:
         "id": 1234,
         "text": "你好",
         "audio_b64": base64.b64encode(b"mp3-bytes").decode("ascii"),
+        "audio_segments": None,
+        "timings": None,
+        "done": True,
     }
+
+
+def test_call_reply_payload_segments_and_timings() -> None:
+    payload = _call_reply_payload(
+        1,
+        "你好。今天好嗎？",
+        audio_segments=[b"seg-one", b"seg-two"],
+        timings={"asr_ms": 800, "llm_ms": 1200, "tts_ms": 600, "server_ms": 2700},
+    )
+    assert payload["audio_b64"] is None
+    assert payload["audio_segments"] == [
+        base64.b64encode(b"seg-one").decode("ascii"),
+        base64.b64encode(b"seg-two").decode("ascii"),
+    ]
+    assert payload["timings"]["llm_ms"] == 1200
 
 
 def test_call_reply_payload_without_audio() -> None:

@@ -97,6 +97,10 @@ _VISION_CSS = """
   font-family: var(--mono); font-size: 0.64rem; letter-spacing: 0.18em; color: var(--c);
 }
 .dlv-fps { color: var(--dim); }
+.dlv-lat { color: var(--dim); font-weight: 600; letter-spacing: 0.04em; }
+.dlv-lat.ok { color: #12b76a; }
+.dlv-lat.slow { color: #f79009; }
+.dlv-lat:empty { display: none; }
 .dlv-tile {
   position: relative; overflow: hidden; border-radius: 0.8rem;
   aspect-ratio: 16 / 10; background: #dfe8f7; border: 1px solid var(--line2);
@@ -370,7 +374,7 @@ _VISION_HTML = f"""
       </div>
     </section>
     <section class="dlv-panel dlv-analysis">
-      <div class="dlv-panel-h"><span>YOUR LIVE ANALYSIS</span><span class="dlv-fps">-- FPS</span></div>
+      <div class="dlv-panel-h"><span>YOUR LIVE ANALYSIS</span><span class="dlv-lat"></span><span class="dlv-fps">-- FPS</span></div>
       <div class="dlv-tile dlv-self-tile">
         <video class="dlv-video" autoplay muted playsinline></video>
         <canvas class="dlv-mesh"></canvas>
