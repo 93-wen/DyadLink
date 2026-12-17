@@ -15,7 +15,7 @@ def autoplay_audio_html(audio: bytes) -> str:
     )
 
 
-def synthesize_speech(text: str, voice: str) -> bytes:
+def synthesize_speech(text: str, voice: str, rate: str | None = None) -> bytes:
     if not text.strip():
         raise TTSError("empty_text")
     if len(text) > 1000:
@@ -27,7 +27,7 @@ def synthesize_speech(text: str, voice: str) -> bytes:
         raise TTSError("not_installed") from None
 
     async def collect_audio() -> bytes:
-        communicator = edge_tts.Communicate(text, voice)
+        communicator = edge_tts.Communicate(text, voice, rate=rate or '+0%')
         chunks = []
         async for chunk in communicator.stream():
             if chunk.get("type") == "audio":

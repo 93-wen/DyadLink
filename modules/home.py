@@ -357,7 +357,7 @@ def _append_user_message(
             run_voice_turn(
                 state,
                 stream,
-                lambda sentence: synthesize_speech(sentence, tts_voice),
+                lambda sentence: _synth(sentence, tts_voice),
                 meta=meta,
             )
 
@@ -769,6 +769,15 @@ def _render_topic_card(api_key: str | None, live_enabled: bool) -> None:
             st.rerun()
 
 
+def _tts_rate() -> str:
+    """Speech rate for the elder population: slow by default, persisted."""
+    return "-20%" if st.session_state.get("tts_slow", True) else "+0%"
+
+
+def _synth(text: str, voice: str) -> bytes:
+    return synthesize_speech(text, voice, rate=_tts_rate())
+
+
 def _play_message_button(message: dict, message_index: int) -> None:
     """Manual replay control shown when autoplay is off — audio is only
     synthesized on demand, which doubles as a data-saving mode."""
@@ -791,7 +800,7 @@ def _play_message_button(message: dict, message_index: int) -> None:
             audio = cache.get(cache_key)
             if audio is None:
                 with st.spinner(tr("speaking")):
-                    audio = synthesize_speech(content, get_tts_voice(language))
+                    audio = _synth(content, get_tts_voice(language))
                 cache[cache_key] = audio
             st.session_state["tts_manual_audio"] = autoplay_audio_html(audio)
         except TTSError:
@@ -886,7 +895,7 @@ def _autoplay_assistant_message(
         audio = cache.get(cache_key)
         if audio is None:
             with st.spinner(tr("speaking")):
-                audio = synthesize_speech(
+                audio = _synth(
                     message["content"],
                     get_tts_voice(language),
                 )
@@ -979,7 +988,7 @@ def _prepare_call_greeting() -> None:
     text = tr("call_greeting_yue" if language == "yue" else "call_greeting")
     audio = None
     try:
-        audio = synthesize_speech(text, get_tts_voice(language))
+        audio = _synth(text, get_tts_voice(language))
     except TTSError:
         pass
     st.session_state["call_reply"] = _call_reply_payload(
@@ -1092,7 +1101,7 @@ def _handle_call_utterance(
         # via one whole-text synthesis.
         try:
             with st.spinner(tr("speaking")):
-                reply_audio = synthesize_speech(
+                reply_audio = _synth(
                     reply_text,
                     get_tts_voice(reply_lang),
                 )
@@ -1170,7 +1179,7 @@ def _drain_voice_turn() -> None:
             mode = "local-fallback"
             # The fallback text never went through TTS; speak it whole.
             try:
-                audio = synthesize_speech(
+                audio = _synth(
                     final_text, get_tts_voice(get_speech_language())
                 )
             except TTSError:

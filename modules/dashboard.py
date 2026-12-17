@@ -194,7 +194,11 @@ def main() -> None:
         st.markdown(f"[{tr('paper_link')}]({PAPER_DOI})")
         st.markdown(_copy("academic_values"))
         st.plotly_chart(
-            build_c_index_figure(),
+            build_c_index_figure(
+                high_contrast=bool(
+                    (st.session_state.get("a11y") or {}).get("contrast")
+                )
+            ),
             width="stretch",
             config={"displayModeBar": False, "responsive": True},
             key="c_index_decomposition",

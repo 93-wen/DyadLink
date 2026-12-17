@@ -161,6 +161,24 @@ def render_consent_controls() -> None:
             settings["tts_autoplay"] = tts_new
             session_store.save_settings(token, settings)
             st.rerun()
+        if "tts_slow" not in st.session_state:
+            st.session_state["tts_slow"] = bool(
+                session_store.get_settings(current_token()).get("tts_slow", True)
+            )
+        slow_now = bool(st.session_state.get("tts_slow", True))
+        slow_new = st.toggle(
+            tr("tts_slow_label"),
+            value=slow_now,
+            key="tts_slow_toggle",
+            help=tr("tts_slow_help"),
+        )
+        if slow_new != slow_now:
+            st.session_state["tts_slow"] = slow_new
+            token = current_token()
+            settings = session_store.get_settings(token)
+            settings["tts_slow"] = slow_new
+            session_store.save_settings(token, settings)
+            st.rerun()
         if st.button(
             tr("revoke_exit"),
             key="withdraw_external_processing_consent",

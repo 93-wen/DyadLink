@@ -60,7 +60,7 @@ RESULTS = (
 COLORS = ("#7C5CFF", "#2563FF", "#06B6D4")
 
 
-def build_c_index_figure() -> go.Figure:
+def build_c_index_figure(high_contrast: bool = False) -> go.Figure:
     labels = [tr(item["label_key"]) for item in RESULTS]
     values = [item["value"] for item in RESULTS]
     hover_details = [
@@ -77,7 +77,7 @@ def build_c_index_figure() -> go.Figure:
             marker={"color": COLORS, "line": {"width": 0}},
             text=[f"{value:.3f}" for value in values],
             textposition="outside",
-            textfont={"color": "#18344A", "size": 15},
+            textfont={"color": "#000000" if high_contrast else "#18344A", "size": 15},
             customdata=hover_details,
             hovertemplate="%{customdata}<extra></extra>",
             cliponaxis=False,
@@ -90,7 +90,11 @@ def build_c_index_figure() -> go.Figure:
         showlegend=False,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font={"family": "Inter, Segoe UI, sans-serif", "color": "#52627E"},
+        font={
+            "family": "Inter, Segoe UI, sans-serif",
+            "color": "#000000" if high_contrast else "#52627E",
+            "size": 15 if high_contrast else 12,
+        },
         xaxis={
             "title": {"text": tr("cindex_axis"), "standoff": 12},
             # Truncated scale: on 0-1 all three bars look identical and the
