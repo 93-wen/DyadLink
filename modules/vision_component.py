@@ -66,6 +66,8 @@ _VISION_CSS = """
 }
 .dlv-face.on { background: var(--m); box-shadow: 0 0 10px var(--m); }
 .dlv-status { font-size: 0.82rem; color: var(--mut); min-height: 1.2em; }
+.dlv-voicepath { font-size: 0.72rem; color: var(--dim); border: 1px solid var(--line); border-radius: 999px; padding: 0.1rem 0.55rem; white-space: nowrap; }
+.dlv-voicepath.local { color: var(--m); border-color: rgba(16,185,129,0.4); }
 .dlv-livechip {
   display: inline-flex; align-items: center; gap: 0.45rem;
   padding: 0.28rem 0.7rem; border: 1px solid var(--line2); border-radius: 999px;
@@ -358,6 +360,7 @@ _VISION_HTML = f"""
       <span class="dlv-statusrow">
         <span class="dlv-face"></span>
         <span class="dlv-status"></span>
+        <span class="dlv-voicepath" hidden></span>
       </span>
     </div>
     <div class="dlv-livechip"><i></i>LIVE · ON-DEVICE</div>
@@ -465,6 +468,9 @@ def _component_strings() -> dict[str, str]:
         "vlbl_voice": tr("vlbl_voice"),
         "vlbl_drawer": tr("vlbl_drawer"),
         "vlbl_live": tr("vlbl_live"),
+        "vp_cloud": tr("vp_cloud"),
+        "vp_local": tr("vp_local"),
+        "vp_loading": tr("vp_loading"),
         "vlbl_standby": tr("vlbl_standby"),
         "vlbl_idle": tr("vlbl_idle"),
         "vlbl_listening": tr("vlbl_listening"),
@@ -535,7 +541,7 @@ def _load_js() -> str:
     # module so main.js can use createAvatar()/loadThree().
     return "\n".join(
         (_JS_DIR / name).read_text(encoding="utf-8")
-        for name in ("avatar.js", "main.js")
+        for name in ("avatar.js", "ondevice_asr.js", "main.js")
     )
 
 

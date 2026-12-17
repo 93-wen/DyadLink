@@ -18,6 +18,7 @@ from modules.consent import CONSENT_SESSION_KEY
 from modules.deepseek_service import (
     DeepSeekBudgetExceeded,
     DeepSeekServiceError,
+    TranscriptionResult,
     generate_greeting,
     generate_informant_summary,
     generate_reply,
@@ -1054,15 +1055,27 @@ def _handle_call_utterance(
         return
     st.session_state["call_last_utterance_ts"] = utterance_id
 
-    pcm_b64 = utterance.get("pcm")
-    if not isinstance(pcm_b64, str) or not pcm_b64:
-        return
-    try:
-        audio_bytes = base64.b64decode(pcm_b64, validate=True)
-    except (ValueError, TypeError):
-        return
-    if not audio_bytes:
-        return
+    # Two mutually exclusive payload shapes: {text} means the browser's
+    # on-device recognizer already transcribed the clip and the audio never
+    # left the device; {pcm} means server-side ASR is needed. Validate the
+    # client text like any other untrusted input.
+    local_text = utterance.get("text")
+    if isinstance(local_text, str):
+        local_text = local_text.strip()[:600] or None
+    else:
+        local_text = None
+
+    audio_bytes = b""
+    if local_text is None:
+        pcm_b64 = utterance.get("pcm")
+        if not isinstance(pcm_b64, str) or not pcm_b64:
+            return
+        try:
+            audio_bytes = base64.b64decode(pcm_b64, validate=True)
+        except (ValueError, TypeError):
+            return
+        if not audio_bytes:
+            return
 
     def _reply(text: str, audio: bytes | None = None) -> None:
         st.session_state["call_reply"] = _call_reply_payload(
@@ -1080,16 +1093,24 @@ def _handle_call_utterance(
         return
 
     turn_t0 = time.perf_counter()
-    try:
-        with st.spinner(tr("call_thinking")):
-            transcription = transcribe_audio(audio_bytes, api_key)
-    except DeepSeekBudgetExceeded:
-        _reply(tr("budget_fallback"))
-        return
-    except DeepSeekServiceError as error:
-        _reply(localize_service_error(str(error)))
-        return
-    asr_ms = int((time.perf_counter() - turn_t0) * 1000)
+    if local_text is not None:
+        # On-device transcription: zero ASR cost, zero audio upload. The
+        # duration estimate comes from the component's utterance timing.
+        dur = utterance.get("dur_ms")
+        dur_ms = int(dur) if isinstance(dur, (int, float)) and 0 < dur < 60000 else 0
+        transcription = TranscriptionResult(text=local_text, duration_ms=dur_ms)
+        asr_ms = 0
+    else:
+        try:
+            with st.spinner(tr("call_thinking")):
+                transcription = transcribe_audio(audio_bytes, api_key)
+        except DeepSeekBudgetExceeded:
+            _reply(tr("budget_fallback"))
+            return
+        except DeepSeekServiceError as error:
+            _reply(localize_service_error(str(error)))
+            return
+        asr_ms = int((time.perf_counter() - turn_t0) * 1000)
 
     st.session_state["asr_duration_ms"] += transcription.duration_ms
     st.session_state["pending_speech_ms"] = transcription.duration_ms

@@ -420,6 +420,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     ".dlv-unmute",
     ".dlv-error",
     ".dlv-done",
+    ".dlv-voicepath",
     ".dlv-avatar",
     ".dlv-avatar-fallback",
     ".dlv-avatar-tile",
@@ -1051,6 +1052,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
     showError(null);
     startBtn.disabled = true;
     initAvatar();
+    // Start fetching the on-device recognizer in the background: by the
+    // second or third utterance the audio usually stays local. Until it
+    // is ready the server ASR path covers every turn, so nothing is lost
+    // either way.
+    if (callMode && window.DlvAsr) window.DlvAsr.kickoff();
     micOn = true;
     camOn = videoOn;
     spkOn = true;
@@ -1142,6 +1148,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
   }
 
   function tick(durationMs) {
+    updateVoicepath();
     if (!running) return;
     const t = performance.now();
     const elapsedS = Math.floor((t - startTs) / 1000);
@@ -1568,24 +1575,84 @@ function createSession(root, parentElement, cfg, setStateValue) {
       off += p.length;
     }
     const pcm16 = resampleTo16k(merged, audioCtx.sampleRate);
-    const wav = encodeWavPcm16(pcm16, 16000);
     let vocal = null;
     try {
       vocal = analyzeVocalPcm16(pcm16, 16000);
     } catch (err) {
       vocal = null;
     }
+
+    // Privacy-first transcription routing: once the on-device recognizer
+    // is ready, only text crosses the network. Until then — or if the
+    // device can't run the model — the clip goes to the server-side ASR
+    // the user consented to. The two payloads are mutually exclusive:
+    // {text} means the audio stayed here, {pcm} means it didn't.
+    const durMs = Math.round((total / audioCtx.sampleRate) * 1000);
+    const tsNow = Date.now();
+    const sendServer = () => {
+      const wav = encodeWavPcm16(pcm16, 16000);
+      setStateValue("utterance", {
+        pcm: bytesToBase64(wav),
+        ts: tsNow,
+        dur_ms: durMs,
+        vocal: vocal || undefined,
+      });
+    };
     vad.awaitingReply = true;
     vad.awaitingSince = performance.now();
+    const asr = window.DlvAsr;
+    if (asr && asr.state === "ready") {
+      const f32 = new Float32Array(pcm16.length);
+      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
+      asr.transcribe(f32).then((text) => {
+        if (text === null) {
+          // Local inference failed — fall back to the server clip upload
+          // rather than silently dropping the user's turn.
+          sendServer();
+          return;
+        }
+        setStateValue("utterance", {
+          text: text,
+          ts: tsNow,
+          dur_ms: durMs,
+          vocal: vocal || undefined,
+          local: 1,
+        });
+      });
+    } else {
+      if (asr && asr.state === "idle") asr.kickoff();
+      sendServer();
+    }
     vad.turnSentAt = performance.now() - trailingSilenceTicks * TICK_MS;
     vad.speechStartSample = 0;
     setStatus(L.call_waiting || "Sent — waiting for reply…");
-    setStateValue("utterance", {
-      pcm: bytesToBase64(wav),
-      ts: Date.now(),
-      dur_ms: Math.round((total / audioCtx.sampleRate) * 1000),
-      vocal: vocal || undefined,
-    });
+  }
+
+  // Voice privacy posture is dynamic: the on-device recognizer can become
+  // ready mid-call, at which point transcription silently moves local.
+  // The chip must tell the truth at every moment, not just at call start.
+  const voicepathEl = els[".dlv-voicepath"];
+  let voicepathShown = "";
+  function updateVoicepath() {
+    if (!voicepathEl || !callMode) return;
+    const asr = window.DlvAsr;
+    const st = asr ? asr.state : "idle";
+    let label = "";
+    let local = false;
+    if (st === "ready") {
+      label = L.vp_local || "Voice: on-device";
+      local = true;
+    } else if (st === "loading") {
+      label = L.vp_loading || "Voice: cloud (on-device model downloading)";
+    } else if (running) {
+      label = L.vp_cloud || "Voice: cloud";
+    }
+    if (label !== voicepathShown) {
+      voicepathShown = label;
+      voicepathEl.hidden = !label;
+      voicepathEl.textContent = label;
+      voicepathEl.classList.toggle("local", local);
+    }
   }
 
   // Live call state goes to the status line (top overlay); the caption
