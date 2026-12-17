@@ -49,6 +49,56 @@ def current_token() -> str:
     return _token()
 
 
+def ensure_token() -> str:
+    """Public wrapper used by optional account binding."""
+    return _ensure_token()
+
+
+def adopt_token(token: str) -> None:
+    """Make ``token`` the active URL/session token after account binding."""
+    if not token:
+        return
+    st.session_state[_TOKEN_SESSION] = token
+    st.query_params[_TOKEN_PARAM] = token
+
+
+def reset_token_bound_state() -> None:
+    """Drop per-token in-memory state before loading another token's data."""
+    for key in (
+        "chat_messages",
+        "user_turns",
+        "chat_completed",
+        "input_error",
+        "deepseek_usage_tokens",
+        "asr_duration_ms",
+        "tts_audio_cache",
+        "tts_autoplay_pending",
+        "active_api_mode",
+        "mode_notice",
+        "auto_memory_log",
+        "informant_report",
+        "informant_report_turn",
+        _STATE_KEY,
+        _LOADED_KEY,
+        _CLEARED_KEY,
+        "vision_captures",
+        "vision_last_capture_id",
+        "vision_error",
+        "sensor_consent",
+        "sensor_consent_toggle",
+        "tts_autoplay",
+        "tts_autoplay_toggle",
+        "tts_slow",
+        "tts_slow_toggle",
+        "speech_language",
+        "speech_language_option",
+        "_language_restored",
+        "a11y",
+        "a11y_contrast_box",
+    ):
+        st.session_state.pop(key, None)
+
+
 def persist_token() -> None:
     """Re-apply the token query param; page navigation strips it."""
     token = st.session_state.get(_TOKEN_SESSION)

@@ -1,5 +1,6 @@
 import streamlit as st
 
+from modules.auth import render_auth_controls, sync_auth_token
 from modules.browser_history import persist_token
 from modules.consent import render_consent_controls, render_required_consent
 from modules.i18n import render_language_selector, restore_language_preference, tr
@@ -16,10 +17,12 @@ st.set_page_config(
 render_global_styles()
 ensure_bundle_async()
 persist_token()
+sync_auth_token()
 restore_language_preference()
 render_required_consent()
 render_language_selector()
 render_consent_controls()
+render_auth_controls()
 render_accessibility()
 
 navigation = st.navigation(

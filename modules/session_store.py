@@ -24,14 +24,19 @@ transactions, which are exactly the properties the JSON file lacked.
 """
 
 import json
+import os
 import sqlite3
 import tempfile
 import time
 from pathlib import Path
 
-_STORE_PATH = Path(tempfile.gettempdir()) / "dyadlink_store.json"
+_STORE_PATH = Path(
+    os.environ.get("DYADLINK_STORE_PATH", Path(tempfile.gettempdir()) / "dyadlink_store.json")
+)
+_STORE_DB_OVERRIDE = os.environ.get("DYADLINK_STORE_DB") or ""
 _MAX_TOKENS = 500
 _MAX_MESSAGES = 400
+_RETENTION_SECONDS = 26 * 3600.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS records (
@@ -45,14 +50,16 @@ _initialized_paths: set[str] = set()
 
 
 def _db_path() -> Path:
-    """The database lives next to the legacy JSON path (tests monkeypatch
-    ``_STORE_PATH`` for isolation — deriving both paths from it keeps that
-    working)."""
+    """Return the SQLite path, deriving it from the legacy JSON path unless
+    ``DYADLINK_STORE_DB`` points at a persistent volume location."""
+    if _STORE_DB_OVERRIDE:
+        return Path(_STORE_DB_OVERRIDE)
     return _STORE_PATH.with_suffix(".sqlite3")
 
 
 def _connect() -> sqlite3.Connection:
     path = _db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10.0)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -61,6 +68,14 @@ def _connect() -> sqlite3.Connection:
         conn.executescript(_SCHEMA)
         _initialized_paths.add(key)
         _migrate_legacy(conn)
+    cutoff = time.time() - _RETENTION_SECONDS
+    conn.execute(
+        "DELETE FROM records WHERE updated_at < ?"
+        " AND (json_valid(data) = 0"
+        " OR COALESCE(json_extract(data, '$.account_bound'), 0) != 1)",
+        (cutoff,),
+    )
+    conn.commit()
     return conn
 
 
@@ -115,12 +130,26 @@ def _mutate(token: str, fn) -> None:
         if not record:
             count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
             if count >= _MAX_TOKENS:
-                conn.execute(
-                    "DELETE FROM records WHERE token IN"
-                    " (SELECT token FROM records ORDER BY updated_at ASC"
-                    "  LIMIT ?)",
-                    (max(1, count - _MAX_TOKENS + 1),),
-                )
+                rows = conn.execute(
+                    "SELECT token, data FROM records ORDER BY updated_at ASC"
+                ).fetchall()
+                evict: list[str] = []
+                for candidate, blob in rows:
+                    try:
+                        existing = json.loads(blob)
+                    except (TypeError, json.JSONDecodeError):
+                        existing = {}
+                    if isinstance(existing, dict) and existing.get("account_bound"):
+                        continue
+                    evict.append(candidate)
+                    if len(evict) >= max(1, count - _MAX_TOKENS + 1):
+                        break
+                if evict:
+                    conn.execute(
+                        "DELETE FROM records WHERE token IN"
+                        f" ({','.join('?' for _ in evict)})",
+                        evict,
+                    )
         fn(record)
         conn.execute(
             "INSERT OR REPLACE INTO records (token, data, updated_at)"
@@ -273,6 +302,152 @@ def get_extra(token: str, key: str):
     if isinstance(extras, dict):
         return extras.get(key)
     return None
+
+
+
+def _canonical_json(value) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        return repr(value)
+
+
+def _record_time(item: dict, keys: tuple[str, ...]) -> float:
+    for key in keys:
+        value = item.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value)
+    return 0.0
+
+
+def _merge_dict_lists(
+    target: list,
+    source: list,
+    *,
+    limit: int,
+    id_keys: tuple[str, ...],
+    time_keys: tuple[str, ...],
+) -> list:
+    """Merge chronologically, deduplicating by explicit id before content.
+
+    Target entries win exact id/content collisions so the canonical account
+    record is never overwritten by a freshly bound anonymous token.
+    """
+    seen: set[str] = set()
+    merged: list[tuple[float, int, object]] = []
+    order = 0
+    for entries in (target, source):
+        for item in entries if isinstance(entries, list) else []:
+            if not isinstance(item, dict):
+                continue
+            explicit = next(
+                (str(item.get(key)) for key in id_keys if item.get(key)),
+                "",
+            )
+            dedupe = explicit or _canonical_json(item)
+            if dedupe in seen:
+                continue
+            seen.add(dedupe)
+            merged.append((_record_time(item, time_keys), order, item))
+            order += 1
+    merged.sort(key=lambda entry: (entry[0], entry[1]))
+    return [item for _, _, item in merged][-limit:]
+
+
+def merge_records(source_token: str, target_token: str) -> bool:
+    """Merge one token's observable data into another and remove the source.
+
+    Used when an anonymous session is bound to an account: messages,
+    captures, feature samples, settings and report/memory extras must move
+    as one atomic transaction so a crash cannot duplicate or split a user's
+    history. Returns False when there is nothing to merge.
+    """
+    if not source_token or not target_token or source_token == target_token:
+        return False
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        source = _read(conn, source_token)
+        if not source:
+            conn.rollback()
+            return False
+        target = _read(conn, target_token)
+
+        merged = dict(target)
+        if target.get("account_bound") or source.get("account_bound"):
+            merged["account_bound"] = True
+        merged["consent"] = "1" if target.get("consent") == "1" or source.get("consent") == "1" else ""
+        merged["messages"] = _merge_dict_lists(
+            target.get("messages") if isinstance(target.get("messages"), list) else [],
+            source.get("messages") if isinstance(source.get("messages"), list) else [],
+            limit=_MAX_MESSAGES,
+            id_keys=("mid",),
+            time_keys=("ts",),
+        )
+        merged["captures"] = _merge_dict_lists(
+            target.get("captures") if isinstance(target.get("captures"), list) else [],
+            source.get("captures") if isinstance(source.get("captures"), list) else [],
+            limit=_MAX_CAPTURES,
+            id_keys=("capture_id",),
+            time_keys=("captured_at", "ts"),
+        )
+        merged["feature_samples"] = _merge_dict_lists(
+            target.get("feature_samples") if isinstance(target.get("feature_samples"), list) else [],
+            source.get("feature_samples") if isinstance(source.get("feature_samples"), list) else [],
+            limit=_MAX_SAMPLES,
+            id_keys=("id",),
+            time_keys=("ts",),
+        )
+
+        target_settings = target.get("settings") if isinstance(target.get("settings"), dict) else {}
+        source_settings = source.get("settings") if isinstance(source.get("settings"), dict) else {}
+        merged["settings"] = {**source_settings, **target_settings}
+
+        target_extras = target.get("extras") if isinstance(target.get("extras"), dict) else {}
+        source_extras = source.get("extras") if isinstance(source.get("extras"), dict) else {}
+        extras = {**source_extras, **target_extras}
+        if isinstance(source_extras.get("memory_log"), list) or isinstance(target_extras.get("memory_log"), list):
+            extras["memory_log"] = _merge_dict_lists(
+                target_extras.get("memory_log") if isinstance(target_extras.get("memory_log"), list) else [],
+                source_extras.get("memory_log") if isinstance(source_extras.get("memory_log"), list) else [],
+                limit=300,
+                id_keys=("id",),
+                time_keys=("created_at", "ts"),
+            )
+        target_report = target_extras.get("informant_report")
+        source_report = source_extras.get("informant_report")
+        if isinstance(target_report, dict) and isinstance(source_report, dict):
+            extras["informant_report"] = max(
+                (target_report, source_report),
+                key=lambda report: _record_time(report, ("generated_at", "ts")),
+            )
+        if extras:
+            merged["extras"] = extras
+
+        conn.execute(
+            "INSERT OR REPLACE INTO records (token, data, updated_at)"
+            " VALUES (?, ?, ?)",
+            (target_token, json.dumps(merged, ensure_ascii=False), time.time()),
+        )
+        conn.execute("DELETE FROM records WHERE token = ?", (source_token,))
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def mark_account_bound(token: str) -> None:
+    """Protect an account-linked record from anonymous-token capacity eviction."""
+    if not token:
+        return
+
+    def apply(record: dict) -> None:
+        record["account_bound"] = True
+
+    _mutate(token, apply)
 
 
 def clear_observational_data(token: str) -> None:

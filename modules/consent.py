@@ -129,6 +129,10 @@ def render_consent_controls() -> None:
     if not st.session_state.get(CONSENT_SESSION_KEY):
         return
     with st.sidebar:
+        if "sensor_consent" not in st.session_state:
+            st.session_state["sensor_consent"] = bool(
+                session_store.get_settings(current_token()).get("sensor_consent", False)
+            )
         sensor_now = bool(st.session_state.get("sensor_consent", False))
         sensor_new = st.toggle(
             tr("sensor_toggle"),

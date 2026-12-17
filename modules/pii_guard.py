@@ -15,9 +15,9 @@ import re
 import unicodedata
 
 _PHONE = re.compile(
-    r"(?<!\d)(?:\+?\d{1,3}[- ]?)?(?:1[3-9]\d{9}|"  # mainland mobile
+    r"(?<!\d)(?:\+?\d{1,3}[- ]?)?(?:1[3-9]\d{9}|"  # 11-digit mobile
     r"[2-9]\d{3}[- ]?\d{4}|"                        # HK-style 8 digit
-    r"09\d{2}[- ]?\d{3}[- ]?\d{3}|"                 # Taiwan mobile
+    r"09\d{2}[- ]?\d{3}[- ]?\d{3}|"                 # 10-digit mobile
     r"\d{3}[- ]\d{3,4}[- ]\d{4})(?!\d)"             # generic formatted
 )
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b", re.IGNORECASE)

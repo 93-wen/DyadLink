@@ -1,0 +1,427 @@
+"""Optional local accounts and token binding.
+
+The app remains usable without an account. Accounts exist for one purpose:
+when a visitor signs in, the anonymous ``?c=`` session token is bound to
+that account and merged into the account's canonical token, so their
+conversation history, observation notes, captures, baselines and settings
+can be restored on another device.
+
+Security notes:
+
+* Passwords are never stored. Each account uses a random salt and
+  PBKDF2-HMAC-SHA256.
+* This is a lightweight hackathon-grade account system, not an identity
+  provider: no email/phone verification and no password reset flow.
+* The underlying deployment storage is the same temporary SQLite storage
+  used for session records, so operators should still treat it as
+  prototype infrastructure rather than a long-term user database.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import secrets
+import sqlite3
+import tempfile
+import time
+import unicodedata
+import uuid
+from pathlib import Path
+
+import streamlit as st
+
+from modules import session_store
+from modules.browser_history import (
+    adopt_token,
+    current_token,
+    ensure_token,
+    reset_token_bound_state,
+)
+from modules.i18n import tr
+
+_AUTH_PATH = Path(
+    os.environ.get("DYADLINK_AUTH_DB", Path(tempfile.gettempdir()) / "dyadlink_auth.sqlite3")
+)
+_PBKDF2_ITERATIONS = 260_000
+_MIN_PASSWORD_CHARS = 8
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    username_key TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    salt TEXT NOT NULL,
+    iterations INTEGER NOT NULL,
+    primary_token TEXT,
+    created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS token_bindings (
+    token TEXT PRIMARY KEY,
+    username_key TEXT NOT NULL,
+    bound_at REAL NOT NULL
+);
+"""
+
+
+class AuthError(Exception):
+    """User-correctable authentication failure with an i18n error code."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+def _connect() -> sqlite3.Connection:
+    _AUTH_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(_AUTH_PATH), timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.executescript(_SCHEMA)
+    return conn
+
+
+def normalize_username(username: str) -> str:
+    return unicodedata.normalize("NFKC", username or "").strip().casefold()
+
+
+def _validate_username(username: str) -> str:
+    display = unicodedata.normalize("NFKC", username or "").strip()
+    key = normalize_username(username)
+    if not 3 <= len(key) <= 64 or any(ch.isspace() for ch in key):
+        raise AuthError("auth_error_username")
+    if not all(ch.isalnum() or ch in "@._+-" for ch in key):
+        raise AuthError("auth_error_username")
+    return display
+
+
+def _hash_password(password: str, salt: bytes, iterations: int) -> bytes:
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations
+    )
+
+
+def _row_to_account(row) -> dict | None:
+    if not row:
+        return None
+    return {
+        "username_key": row[0],
+        "display_name": row[1],
+        "primary_token": row[4],
+        "created_at": row[5],
+    }
+
+
+def get_account(username: str) -> dict | None:
+    key = normalize_username(username)
+    if not key:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT username_key, display_name, password_hash, salt,"
+            " primary_token, created_at FROM users WHERE username_key = ?",
+            (key,),
+        ).fetchone()
+        return _row_to_account(row)
+    finally:
+        conn.close()
+
+
+def create_account(username: str, password: str) -> dict:
+    display = _validate_username(username)
+    key = normalize_username(username)
+    if len(password or "") < _MIN_PASSWORD_CHARS:
+        raise AuthError("auth_error_weak")
+    salt = secrets.token_bytes(16)
+    digest = _hash_password(password, salt, _PBKDF2_ITERATIONS)
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT INTO users (username_key, display_name, password_hash,"
+                " salt, iterations, primary_token, created_at)"
+                " VALUES (?, ?, ?, ?, ?, NULL, ?)",
+                (
+                    key,
+                    display,
+                    digest.hex(),
+                    salt.hex(),
+                    _PBKDF2_ITERATIONS,
+                    time.time(),
+                ),
+            )
+    except sqlite3.IntegrityError as error:
+        raise AuthError("auth_error_exists") from error
+    finally:
+        conn.close()
+    return {"username_key": key, "display_name": display, "primary_token": None}
+
+
+def verify_account(username: str, password: str) -> dict | None:
+    key = normalize_username(username)
+    if not key or not password:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT username_key, display_name, password_hash, salt,"
+            " iterations, primary_token, created_at FROM users"
+            " WHERE username_key = ?",
+            (key,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return None
+    expected = bytes.fromhex(row[2])
+    salt = bytes.fromhex(row[3])
+    actual = _hash_password(password, salt, int(row[4]))
+    if not hmac.compare_digest(actual, expected):
+        return None
+    return {
+        "username_key": row[0],
+        "display_name": row[1],
+        "primary_token": row[5],
+        "created_at": row[6],
+    }
+
+
+def account_for_token(token: str) -> dict | None:
+    if not token:
+        return None
+    conn = _connect()
+    try:
+        row = conn.execute(
+            "SELECT u.username_key, u.display_name, u.primary_token, u.created_at"
+            " FROM token_bindings b JOIN users u ON u.username_key = b.username_key"
+            " WHERE b.token = ?",
+            (token,),
+        ).fetchone()
+        if not row:
+            return None
+        return {
+            "username_key": row[0],
+            "display_name": row[1],
+            "primary_token": row[2],
+            "created_at": row[3],
+        }
+    finally:
+        conn.close()
+
+
+def _set_primary_token(username_key: str, token: str) -> None:
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "UPDATE users SET primary_token = ? WHERE username_key = ?",
+                (token, username_key),
+            )
+    finally:
+        conn.close()
+
+
+def _claim_primary_token(username_key: str, candidate: str) -> str:
+    """Claim ``candidate`` as canonical unless another device already did.
+
+    Login can happen concurrently on two devices. The compare-and-set style
+    transaction ensures they converge on one canonical token instead of each
+    keeping a separate fragment of the same account's history.
+    """
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT primary_token FROM users WHERE username_key = ?",
+            (username_key,),
+        ).fetchone()
+        primary = row[0] if row and row[0] else ""
+        if not primary:
+            conn.execute(
+                "UPDATE users SET primary_token = ? WHERE username_key = ?",
+                (candidate, username_key),
+            )
+            primary = candidate
+        conn.commit()
+        return primary
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def bind_token(username_key: str, token: str) -> None:
+    if not username_key or not token:
+        return
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO token_bindings (token, username_key, bound_at)"
+                " VALUES (?, ?, ?)",
+                (token, username_key, time.time()),
+            )
+    finally:
+        conn.close()
+
+
+def bind_account_to_current_token(account: dict) -> dict:
+    """Bind/merge the active anonymous token and return what happened.
+
+    If the active token is already bound to a *different* account, it is
+    never merged — that would leak one account's observations into another.
+    In that unusual shared-device case the destination account simply gets
+    a fresh canonical token.
+    """
+    source_token = ensure_token()
+    username_key = account["username_key"]
+    primary = account.get("primary_token") or ""
+    existing = account_for_token(source_token)
+    cross_account = bool(existing and existing["username_key"] != username_key)
+
+    if not primary:
+        # Never claim another account's token as this account's canonical
+        # token. A fresh token is safer than merging or stealing history.
+        candidate = uuid.uuid4().hex[:16] if cross_account else source_token
+        primary = _claim_primary_token(username_key, candidate)
+        account["primary_token"] = primary
+
+    merged = False
+    if source_token != primary and not cross_account:
+        merged = session_store.merge_records(source_token, primary)
+
+    if not cross_account:
+        bind_token(username_key, source_token)
+    bind_token(username_key, primary)
+    session_store.mark_account_bound(primary)
+    switched = source_token != primary
+    if switched or merged:
+        adopt_token(primary)
+    return {
+        "primary_token": primary,
+        "source_token": source_token,
+        "merged": merged,
+        "switched": switched,
+        "cross_account_blocked": cross_account,
+    }
+
+
+def sync_auth_token() -> dict | None:
+    """Resolve an old/bound token alias to the account's canonical token."""
+    token = current_token()
+    if not token:
+        return None
+    account = account_for_token(token)
+    if not account:
+        return None
+    primary = account.get("primary_token") or ""
+    if not primary:
+        primary = _claim_primary_token(account["username_key"], token)
+        account["primary_token"] = primary
+    if token != primary:
+        # A secondary token can occasionally accumulate data if it was used
+        # before binding completed. Move it once, then continue from primary.
+        session_store.merge_records(token, primary)
+        adopt_token(primary)
+        reset_token_bound_state()
+        st.rerun()
+    return account
+
+
+def current_account() -> dict | None:
+    return account_for_token(current_token())
+
+
+def logout_to_fresh_token() -> None:
+    """Leave the account context by starting a fresh anonymous token.
+
+    Existing token links remain credentials for the data they already exposed
+    (as before accounts existed); logout therefore means "this browser now
+    starts a new anonymous session", not cryptographic revocation.
+    """
+    adopt_token(uuid.uuid4().hex[:16])
+    reset_token_bound_state()
+
+
+def render_auth_controls() -> None:
+    """Sidebar optional login/register UI."""
+    if not st.session_state.get("external_processing_consent_v3"):
+        return
+    account = current_account()
+    with st.sidebar:
+        st.markdown(f"### {tr('auth_title')}")
+        if account:
+            notice = st.session_state.pop("auth_notice", None)
+            if notice:
+                st.success(notice)
+            st.success(tr("auth_logged_in_as", name=account["display_name"]))
+            st.caption(tr("auth_restore_note"))
+            if st.button(
+                tr("auth_logout"),
+                key="auth_logout_button",
+                help=tr("auth_logout_help"),
+                width="stretch",
+            ):
+                logout_to_fresh_token()
+                st.session_state["auth_notice"] = tr("auth_logged_out")
+                st.rerun()
+            return
+
+        notice = st.session_state.pop("auth_notice", None)
+        if notice:
+            st.info(notice)
+        st.caption(tr("auth_intro"))
+        mode = st.radio(
+            tr("auth_mode"),
+            [tr("auth_login"), tr("auth_register")],
+            horizontal=True,
+            key="auth_mode_radio",
+            label_visibility="collapsed",
+        )
+        is_register = mode == tr("auth_register")
+        with st.form("auth_sidebar_form", clear_on_submit=False):
+            username = st.text_input(
+                tr("auth_username"), key="auth_username_input"
+            )
+            password = st.text_input(
+                tr("auth_password"),
+                key="auth_password_input",
+                type="password",
+                help=tr("auth_password_help"),
+            )
+            submitted = st.form_submit_button(
+                tr("auth_submit_register" if is_register else "auth_submit_login"),
+                type="primary",
+                width="stretch",
+            )
+        if not submitted:
+            return
+        if not username.strip() or not password:
+            st.error(tr("auth_error_required"))
+            return
+        try:
+            if is_register:
+                account = create_account(username, password)
+            else:
+                account = verify_account(username, password)
+                if not account:
+                    st.error(tr("auth_error_invalid"))
+                    return
+        except AuthError as error:
+            st.error(tr(error.code))
+            return
+
+        result = bind_account_to_current_token(account)
+        if result.get("switched") or result.get("merged"):
+            reset_token_bound_state()
+        st.session_state["auth_notice"] = tr(
+            "auth_success_register" if is_register else "auth_success_login"
+        )
+        if result.get("merged"):
+            st.session_state["auth_notice"] += " " + tr("auth_merged")
+        if result.get("cross_account_blocked"):
+            st.session_state["auth_notice"] += " " + tr("auth_cross_blocked")
+        st.rerun()

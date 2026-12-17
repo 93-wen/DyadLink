@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.real_default_language
-def test_default_language_is_mainland_mandarin() -> None:
+def test_default_language_is_mandarin() -> None:
     assert i18n.DEFAULT_LANGUAGE == "zh-CN"
     assert i18n.LANGUAGE_IDS[0] == "zh-CN"
     assert next(iter(i18n.LANGUAGE_OPTIONS)) == "zh-CN"
@@ -30,7 +30,7 @@ def test_fresh_session_is_simplified_chinese() -> None:
         selector = next(
             box for box in app.sidebar.selectbox if box.label == "语音与界面语言"
         )
-        assert selector.value.startswith("普通话（中国大陆）")
+        assert selector.value.startswith("简体中文（普通话，默认）")
         # The minimal home page: title question + topic card start button,
         # no instructional copy paragraphs.
         assert any("今天想聊些什么" in m.value for m in app.markdown)

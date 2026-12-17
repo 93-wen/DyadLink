@@ -35,7 +35,9 @@ def _a11y_state() -> dict:
 def _save_a11y(a11y: dict) -> None:
     token = current_token()
     if token:
-        session_store.save_settings(token, a11y)
+        settings = session_store.get_settings(token)
+        settings.update(a11y)
+        session_store.save_settings(token, settings)
 
 
 def _bump_scale(step: int) -> None:
