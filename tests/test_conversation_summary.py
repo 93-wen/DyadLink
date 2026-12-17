@@ -239,7 +239,7 @@ def test_summary_requires_ai_and_chat_continues_without_local_fallback() -> None
 
             for turn in range(1, 5):
                 app.chat_input[0].set_value(
-                    f"I forgot my keys on day {turn}."
+                    f"I forgot my keys on day {turn} — I was sure I left them by the door, but they were not there when I looked again."
                 ).run(timeout=20)
                 assert app.session_state["user_turns"] == turn
                 assert app.session_state["chat_completed"] is False
@@ -256,7 +256,7 @@ def test_summary_requires_ai_and_chat_continues_without_local_fallback() -> None
 
             for turn in range(5, 9):
                 app.chat_input[0].set_value(
-                    f"I forgot my keys on day {turn}."
+                    f"I forgot my keys on day {turn} — I was sure I left them by the door, but they were not there when I looked again."
                 ).run(timeout=20)
                 assert app.session_state["user_turns"] == turn
                 assert app.session_state["chat_completed"] is False
@@ -320,7 +320,7 @@ def test_informant_report_generates_automatically_at_fifth_turn() -> None:
 
                         for turn in range(1, 6):
                             app.chat_input[0].set_value(
-                                f"I forgot my keys on day {turn}."
+                                f"I forgot my keys on day {turn} — I was sure I left them by the door, but they were not there when I looked again."
                             ).run(timeout=20)
                             assert app.session_state["user_turns"] == turn
 

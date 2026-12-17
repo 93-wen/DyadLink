@@ -35,6 +35,7 @@ from modules.i18n import (
 )
 from modules import session_store
 from modules.crisis import detects_crisis
+from modules.pii_guard import detect_pii
 from modules.medical_safety import detects_emergency_symptom, requires_medical_disclaimer
 from modules.memory_extractor import (
     extract_memory_from_input,
@@ -148,8 +149,13 @@ def _queue_observation(content: str) -> None:
     api_key = get_api_key()
     consent = bool(st.session_state.get(CONSENT_SESSION_KEY, False))
     if api_key and consent:
+        import contextvars
+
+        ctx = contextvars.copy_context()
         _OBS_POOL.submit(
-            _obs_worker, api_key, content, get_response_language()
+            lambda: ctx.run(
+                _obs_worker, api_key, content, get_response_language()
+            )
         )
     else:
         _record_observation(content)
@@ -616,6 +622,20 @@ def _maybe_generate_informant_report(
         return
     if st.session_state.get("informant_report_turn") == user_turns:
         return
+    # Turn count alone is meaningless — five one-word answers carry no
+    # evidence. Require a minimum volume of the visitor's own narration
+    # since the last report before summarising anything for family.
+    last_turn = int(st.session_state.get("informant_report_turn") or 0)
+    user_chars = 0
+    seen = 0
+    for message in st.session_state.get("chat_messages", []):
+        if message.get("role") != "user" or message.get("scope_blocked"):
+            continue
+        seen += 1
+        if seen > last_turn and isinstance(message.get("content"), str):
+            user_chars += len(message["content"])
+    if user_chars < 200:
+        return
     _generate_informant_report(api_key, live_enabled, user_turns, manual=False)
 
 
@@ -749,7 +769,39 @@ def _render_topic_card(api_key: str | None, live_enabled: bool) -> None:
             st.rerun()
 
 
+def _play_message_button(message: dict, message_index: int) -> None:
+    """Manual replay control shown when autoplay is off — audio is only
+    synthesized on demand, which doubles as a data-saving mode."""
+    if st.session_state.get("tts_autoplay", True):
+        return
+    if message.get("role") != "assistant" or message.get("ui_only"):
+        return
+    content = message.get("content")
+    if not isinstance(content, str) or not content.strip():
+        return
+    if st.button(
+        tr("tts_play"),
+        key=f"tts_play_{message_index}",
+        width="content",
+    ):
+        language = message.get("speech_language", get_speech_language())
+        cache = st.session_state.setdefault("tts_audio_cache", {})
+        cache_key = f"{message_index}:{language}"
+        try:
+            audio = cache.get(cache_key)
+            if audio is None:
+                with st.spinner(tr("speaking")):
+                    audio = synthesize_speech(content, get_tts_voice(language))
+                cache[cache_key] = audio
+            st.session_state["tts_manual_audio"] = autoplay_audio_html(audio)
+        except TTSError:
+            st.warning(tr("tts_error"))
+
+
 def _render_conversation(api_key: str | None, live_enabled: bool) -> None:
+    manual_audio = st.session_state.pop("tts_manual_audio", None)
+    if manual_audio:
+        st.markdown(manual_audio, unsafe_allow_html=True)
     messages = st.session_state["chat_messages"]
     if not messages:
         return
@@ -764,6 +816,7 @@ def _render_conversation(api_key: str | None, live_enabled: bool) -> None:
                 )
                 st.caption(tr("crisis_badge"))
                 _autoplay_assistant_message(message, message_index)
+                _play_message_button(message, message_index)
                 continue
             if (
                 message["role"] == "assistant"
@@ -775,6 +828,7 @@ def _render_conversation(api_key: str | None, live_enabled: bool) -> None:
                 )
                 st.caption(tr("scope_badge"))
                 _autoplay_assistant_message(message, message_index)
+                _play_message_button(message, message_index)
                 topic_keys = (
                     ("scope_topic_mood", "scope_prompt_mood"),
                     ("scope_topic_routine", "scope_prompt_routine"),
@@ -812,12 +866,15 @@ def _render_conversation(api_key: str | None, live_enabled: bool) -> None:
                 elif message.get("mode") == "greeting":
                     st.caption(tr("greeting_badge"))
                 _autoplay_assistant_message(message, message_index)
+                _play_message_button(message, message_index)
 
 
 def _autoplay_assistant_message(
     message: dict[str, str],
     message_index: int,
 ) -> None:
+    if not st.session_state.get("tts_autoplay", True):
+        return
     if st.session_state.get("tts_autoplay_pending") != message_index:
         return
 
@@ -1394,8 +1451,36 @@ def main() -> None:
     )
 
     if submission and submission.strip():
-        _append_user_message(submission, api_key, live_enabled)
+        pii_kinds = detect_pii(submission)
+        if pii_kinds and not st.session_state.get("pii_confirmed_text") == submission:
+            st.session_state["pii_pending_text"] = submission
+            st.session_state["pii_pending_kinds"] = pii_kinds
+        else:
+            st.session_state.pop("pii_pending_text", None)
+            st.session_state.pop("pii_pending_kinds", None)
+            _append_user_message(submission, api_key, live_enabled)
         st.rerun()
+
+    pending_pii = st.session_state.get("pii_pending_text")
+    if pending_pii:
+        kinds = st.session_state.get("pii_pending_kinds") or []
+        st.warning(tr("pii_warning"))
+        edit_col, send_col, discard_col = st.columns(3)
+        with send_col:
+            if st.button(tr("pii_send_anyway"), key="pii_send_anyway"):
+                st.session_state["pii_confirmed_text"] = pending_pii
+                st.session_state.pop("pii_pending_text", None)
+                st.session_state.pop("pii_pending_kinds", None)
+                _append_user_message(pending_pii, api_key, live_enabled)
+                st.rerun()
+        with discard_col:
+            if st.button(tr("pii_discard"), key="pii_discard"):
+                st.session_state.pop("pii_pending_text", None)
+                st.session_state.pop("pii_pending_kinds", None)
+                st.session_state.pop("pii_confirmed_text", None)
+                st.rerun()
+        with edit_col:
+            st.caption(tr("pii_edit_hint"))
 
     _complete_pending_reply(conversation, api_key, live_enabled)
 

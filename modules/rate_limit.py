@@ -34,7 +34,15 @@ _RETENTION_SECONDS = 26 * 3600.0
 _MAX_ENTRIES = 2000
 _ANONYMOUS = "anonymous"
 
-_current_token = _ANONYMOUS
+# Per-context token: a process-global string misattributes concurrent
+# visitors' API calls (and background threads inherit whatever the main
+# script last set). ContextVars give each script run — and each worker
+# thread that copies the context — its own binding.
+import contextvars
+
+_token_var: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "dyadlink_rate_token", default=_ANONYMOUS
+)
 
 
 class BudgetExceededError(Exception):
@@ -47,12 +55,17 @@ class BudgetExceededError(Exception):
 
 def set_current_token(token: str) -> None:
     """Remember which visitor token this script run belongs to."""
-    global _current_token
-    _current_token = token or _ANONYMOUS
+    _token_var.set(token or _ANONYMOUS)
 
 
 def current_token() -> str:
-    return _current_token
+    return _token_var.get()
+
+
+def copy_token_context():
+    """Capture the current context for ``threading.Thread(...).run`` — worker
+    threads must run inside ``ctx`` (``ctx.run(fn)``) to bill the right user."""
+    return contextvars.copy_context()
 
 
 def _env_int(name: str, default: int) -> int:

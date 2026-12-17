@@ -761,6 +761,17 @@ def _render_baseline() -> None:
         st.caption(tr("baseline_caption"))
 
 
+def _persist_notes(notes: list) -> None:
+    """Deletions must survive refresh exactly like additions do."""
+    try:
+        from modules import session_store
+        from modules.browser_history import current_token
+
+        session_store.save_extra(current_token(), "memory_log", notes)
+    except Exception:
+        pass
+
+
 def render_observation_panel() -> None:
     with st.container(border=True):
         st.markdown(f"### {tr('observation_title')}")
@@ -792,6 +803,13 @@ def render_observation_panel() -> None:
             return
 
         current_date: str | None = None
+        # Evidence strength: how many independent notes share each theme.
+        # A one-off remark must read differently from a repeated pattern.
+        theme_counts: dict[str, int] = {}
+        for n in notes:
+            key = str(n.get("theme") or n.get("ecog_dimension") or "")
+            theme_counts[key] = theme_counts.get(key, 0) + 1
+
         for index in reversed(range(len(notes))):
             note = notes[index]
             created_at = note.get("created_at")
@@ -819,9 +837,19 @@ def render_observation_panel() -> None:
                     else tr(dimension_key)
                 )
                 st.write(note.get("summary") or note.get("source_quote", ""))
+                quote = note.get("source_quote")
+                summary = note.get("summary")
+                if isinstance(quote, str) and quote.strip() and quote.strip() != (summary or "").strip():
+                    st.caption(tr("observation_quote_prefix") + " " + quote[:160])
                 theme = note.get("theme")
                 if isinstance(theme, str) and theme and theme != dimension:
                     st.caption(theme)
+                count = theme_counts.get(str(theme or dimension), 1)
+                st.caption(
+                    tr("observation_evidence_once")
+                    if count <= 1
+                    else tr("observation_evidence_count", count=count)
+                )
                 if st.button(
                     tr("observation_locate"),
                     key=f"locate_observation_{note.get('id', index)}",
@@ -837,12 +865,27 @@ def render_observation_panel() -> None:
                     width="stretch",
                 ):
                     notes.pop(index)
+                    _persist_notes(notes)
                     st.rerun()
 
-        if st.button(
-            tr("observation_delete_all"),
-            key="delete_all_observations",
-            width="stretch",
-        ):
-            notes.clear()
-            st.rerun()
+        if not st.session_state.get("obs_confirm_delete_all"):
+            if st.button(
+                tr("observation_delete_all"),
+                key="delete_all_observations",
+                width="stretch",
+            ):
+                st.session_state["obs_confirm_delete_all"] = True
+                st.rerun()
+        else:
+            st.warning(tr("observation_delete_all_confirm"))
+            yes_col, no_col = st.columns(2)
+            with yes_col:
+                if st.button(tr("history_clear_yes"), key="obs_delete_yes", type="primary"):
+                    notes.clear()
+                    _persist_notes(notes)
+                    st.session_state.pop("obs_confirm_delete_all", None)
+                    st.rerun()
+            with no_col:
+                if st.button(tr("history_clear_no"), key="obs_delete_no"):
+                    st.session_state.pop("obs_confirm_delete_all", None)
+                    st.rerun()

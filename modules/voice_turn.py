@@ -33,8 +33,12 @@ _SENT_RE = re.compile(r".*?(?:[。！？!?…]+|\n|\.(?=\s|$))", re.S)
 
 
 def start_background(fn: Callable[[], T]) -> "Future[T]":
-    """Run ``fn`` on the shared voice pool."""
-    return _POOL.submit(fn)
+    """Run ``fn`` on the shared voice pool with the caller's contextvars
+    (rate-limit token included) copied into the worker thread."""
+    import contextvars
+
+    ctx = contextvars.copy_context()
+    return _POOL.submit(lambda: ctx.run(fn))
 
 
 def pop_sentences(buf: str) -> "tuple[list[str], str]":

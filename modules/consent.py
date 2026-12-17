@@ -149,6 +149,24 @@ def render_consent_controls() -> None:
             settings["sensor_consent"] = sensor_new
             session_store.save_settings(token, settings)
             st.rerun()
+        if "tts_autoplay" not in st.session_state:
+            st.session_state["tts_autoplay"] = bool(
+                session_store.get_settings(current_token()).get("tts_autoplay", True)
+            )
+        tts_now = bool(st.session_state.get("tts_autoplay", True))
+        tts_new = st.toggle(
+            tr("tts_autoplay_label"),
+            value=tts_now,
+            key="tts_autoplay_toggle",
+            help=tr("tts_autoplay_help"),
+        )
+        if tts_new != tts_now:
+            st.session_state["tts_autoplay"] = tts_new
+            token = current_token()
+            settings = session_store.get_settings(token)
+            settings["tts_autoplay"] = tts_new
+            session_store.save_settings(token, settings)
+            st.rerun()
         if st.button(
             tr("revoke_exit"),
             key="withdraw_external_processing_consent",

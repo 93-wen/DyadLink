@@ -93,9 +93,11 @@ def build_c_index_figure() -> go.Figure:
         font={"family": "Inter, Segoe UI, sans-serif", "color": "#52627E"},
         xaxis={
             "title": {"text": tr("cindex_axis"), "standoff": 12},
-            "range": [0, 1],
-            "tickvals": [0, 0.2, 0.4, 0.6, 0.8, 1.0],
-            "tickformat": ".1f",
+            # Truncated scale: on 0-1 all three bars look identical and the
+            # gain is invisible. 0.5 is chance — the honest floor.
+            "range": [0.5, 0.82],
+            "tickvals": [0.5, 0.6, 0.7, 0.8],
+            "tickformat": ".2f",
             "gridcolor": "rgba(37,99,255,0.10)",
             "zeroline": False,
             "fixedrange": True,
