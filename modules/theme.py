@@ -632,6 +632,41 @@ body:has(.obs-open-marker) .st-key-obs_drawer_btn { right: var(--drawer-w); }
 }
 
 
+/* ---------- consent: elder-scale ---------- */
+.st-key-consent_panel {
+  font-size: 1.22rem;
+}
+.st-key-consent_panel p,
+.st-key-consent_panel li,
+.st-key-consent_panel label,
+.st-key-consent_panel [data-testid="stMarkdownContainer"] p {
+  font-size: 1.22rem !important;
+  line-height: 1.75 !important;
+}
+.st-key-consent_panel .consent-title {
+  font-size: clamp(1.9rem, 4.5vw, 2.6rem) !important;
+}
+/* checkbox rows become big touch targets */
+.st-key-consent_panel [data-testid="stCheckbox"] {
+  padding: 0.85rem 1rem;
+  margin: 0.35rem 0;
+  border: 2px solid rgba(37, 99, 255, 0.35);
+  border-radius: 0.9rem;
+  background: #fff;
+}
+.st-key-consent_panel [data-testid="stCheckbox"]:has(input:checked) {
+  border-color: #2563ff;
+  background: rgba(37, 99, 255, 0.06);
+}
+.st-key-consent_panel [data-testid="stCheckbox"] label {
+  cursor: pointer;
+}
+.st-key-consent_panel button {
+  min-height: 3.4rem !important;
+  font-size: 1.2rem !important;
+  font-weight: 700 !important;
+}
+
 /* mobile: keep the fixed composer from covering content (safe-area aware) */
 @media (max-width: 640px) {
   .stMainBlockContainer {

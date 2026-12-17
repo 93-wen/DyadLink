@@ -685,7 +685,7 @@ def _render_status_chips() -> None:
     st.markdown(
         '<div class="sx-status">'
         f'<span class="sx-chip"><span class="sx-dot"></span><b>{escape(tr("sx_chip_device"))}</b></span>'
-        '<span class="sx-chip"><span class="sx-dot cy"></span>MediaPipe Face Landmarker · <b>478 pts</b></span>'
+        f'<span class="sx-chip"><span class="sx-dot cy"></span>{escape(tr("sx_chip_face"))}</span>'
         f'<span class="sx-chip"><span class="sx-dot vi"></span>{escape(tr("sx_chip_voice"))}</span>'
         f'<span class="sx-chip">{escape(tr("sx_chip_numbers"))}</span>'
         "</div>",

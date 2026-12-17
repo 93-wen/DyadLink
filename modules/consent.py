@@ -67,10 +67,6 @@ def render_required_consent() -> None:
         return
 
     with st.container(key="consent_panel"):
-        st.markdown(
-            '<div class="sx-eyebrow"><span class="sx-dot"></span>CONSENT · ON-DEVICE · NUMBERS ONLY</div>',
-            unsafe_allow_html=True,
-        )
         render_language_selector(in_sidebar=False)
         render_brand(tr("consent_brand"))
         st.markdown(
