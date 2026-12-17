@@ -427,7 +427,6 @@ def render_auth_controls() -> None:
         notice = st.session_state.pop("auth_notice", None)
         if notice:
             st.info(notice)
-        st.caption(tr("auth_intro"))
         mode = st.radio(
             tr("auth_mode"),
             [tr("auth_login"), tr("auth_register")],
