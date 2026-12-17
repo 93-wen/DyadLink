@@ -4,6 +4,7 @@ import base64
 from datetime import date
 from html import escape
 import queue
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -55,14 +56,53 @@ from modules.vision_component import mount_vision_observer
 from modules.vision_session import record_result, sync_captures
 from modules.tts_service import TTSError, autoplay_audio_html, synthesize_speech
 from modules.voice_turn import (
-    claim_speculative_asr,
     drop_turn,
     get_turn,
     register_turn,
     run_voice_turn,
     start_background,
-    start_speculative_asr,
 )
+
+
+# ---------------------------------------------------------------------------
+# Speculative ASR cache — inlined here (not in voice_turn) on purpose:
+# Streamlit Cloud deploys pull in-place into a long-running process whose
+# sys.modules can hold a STALE copy of any module imported before the pull.
+# home.py is re-executed per session, so keeping the cache here guarantees
+# the implementation always matches the call sites in this file — version
+# skew cannot break the app.
+#
+# The browser uploads the utterance clip when silence crosses 500ms — before
+# the 1000ms turn-end cutoff — because trailing silence is trimmed either
+# way and the content cannot change anymore. Transcription overlaps the
+# remaining silence window instead of starting after it. Entries expire
+# fast; a clip whose speech resumes simply never gets claimed.
+# ---------------------------------------------------------------------------
+
+_SPEC_LOCK = threading.Lock()
+_SPEC_CACHE: "dict[str, dict]" = {}
+_SPEC_TTL_SECONDS = 60.0
+
+
+def start_speculative_asr(key: str, audio_bytes: bytes, transcribe) -> None:
+    """Begin transcribing a speculative clip on the voice pool.
+
+    ``transcribe`` is a zero-arg callable performing the ASR (closure over
+    the api key); its Future is stored alongside the raw bytes so a failed
+    speculation can be retried synchronously when claimed.
+    """
+    future = start_background(transcribe)
+    now = time.time()
+    with _SPEC_LOCK:
+        for stale in [k for k, v in _SPEC_CACHE.items() if now - v["at"] > _SPEC_TTL_SECONDS]:
+            _SPEC_CACHE.pop(stale, None)
+        _SPEC_CACHE[key] = {"future": future, "audio": audio_bytes, "at": now}
+
+
+def claim_speculative_asr(key: str) -> "dict | None":
+    """Pop a speculative entry (one-shot) for the final utterance."""
+    with _SPEC_LOCK:
+        return _SPEC_CACHE.pop(key, None)
 
 
 MOCK_QUESTION_KEYS = (
@@ -1116,21 +1156,14 @@ def _handle_call_utterance(
             try:
                 audio_bytes = base64.b64decode(pcm_b64, validate=True)
             except (ValueError, TypeError):
-                return
-            if not audio_bytes:
-                return
-        elif isinstance(spec_ref, (int, float)):
+                audio_bytes = b""
+        if isinstance(spec_ref, (int, float)):
             # The clip already went up mid-silence; its transcription has
             # been running during the remaining silence window and is
-            # usually finished — this is where the latency win lands.
+            # usually finished — this is where the latency win lands. A
+            # cache miss is harmless: the pcm bytes ride along as fallback.
             spec_entry = claim_speculative_asr(f"{current_token()}:{spec_ref}")
-            if spec_entry is None:
-                # Lost speculation (server restart mid-turn): ask gently
-                # rather than fabricating a transcript.
-                st.session_state["call_last_utterance_ts"] = None
-                _reply(tr("call_error"))
-                return
-        else:
+        if not audio_bytes and spec_entry is None:
             return
 
     def _reply(text: str, audio: bytes | None = None) -> None:
@@ -1181,6 +1214,7 @@ def _handle_call_utterance(
             _reply(tr("budget_fallback"))
             return
         except DeepSeekServiceError as error:
+            print(f"[home] server ASR failed (has_audio={bool(audio_bytes)}, spec={spec_entry is not None}): {error!r}", flush=True)
             _reply(localize_service_error(str(error)))
             return
 

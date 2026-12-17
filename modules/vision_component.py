@@ -536,6 +536,8 @@ def mount_vision_observer(
         height="content",
         on_result_change=lambda: None,
         on_utterance_change=lambda: None,
+        on_spec_utterance_change=lambda: None,
+        on_reply_ping_change=lambda: None,
     )
 
 

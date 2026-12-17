@@ -2,12 +2,8 @@
 
 import time
 
-from modules.voice_turn import (
-    VoiceTurnState,
-    claim_speculative_asr,
-    run_voice_turn,
-    start_speculative_asr,
-)
+from modules.home import claim_speculative_asr, start_speculative_asr
+from modules.voice_turn import VoiceTurnState, run_voice_turn
 
 
 def _instant_synth(text):

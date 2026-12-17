@@ -223,11 +223,14 @@ def run_voice_turn(
                     break
                 try:
                     audio = future.result(timeout=60 if block else 0)
-                except Exception:
+                except Exception as tts_error:
+                    print(f"[voice_turn] TTS segment {next_emit} FAILED: {tts_error!r}", flush=True)
                     audio = b""
                 if audio:
                     with state.lock:
                         state.segments.append(audio)
+                else:
+                    print(f"[voice_turn] segment {next_emit} produced no audio", flush=True)
                 next_emit += 1
 
     def _submit(sentence: str) -> None:
@@ -286,6 +289,7 @@ def run_voice_turn(
         llm_ms = int((time.perf_counter() - t0) * 1000)
         _emit_ready(block=True)
 
+        print(f"[voice_turn] reply done: {len(full_text)} chars, llm {llm_ms}ms, segments {len(state.segments)}", flush=True)
         with state.lock:
             state.text = full_text
             state.final_text = full_text
@@ -295,51 +299,8 @@ def run_voice_turn(
                 state.total_tokens = meta["total_tokens"]
             state.done = True
     except Exception as error:  # surfaced to the caller via the snapshot
+        print(f"[voice_turn] pipeline ERROR: {error!r}", flush=True)
         _emit_ready(block=False)
         with state.lock:
             state.error = error
             state.done = True
-
-
-# ---------------------------------------------------------------------------
-# Speculative ASR cache
-#
-# The browser uploads the utterance clip the moment silence crosses 500ms —
-# well before the 1000ms turn-end cutoff — because trailing silence is
-# trimmed from the clip either way and the content cannot change anymore.
-# Transcription therefore runs during the remaining silence window instead
-# of after it, hiding most of the server-ASR latency. Entries expire fast;
-# a speculative clip whose speech resumes simply never gets claimed.
-# ---------------------------------------------------------------------------
-
-_SPEC_LOCK = threading.Lock()
-_SPEC_CACHE: "dict[str, dict]" = {}
-_SPEC_TTL_SECONDS = 60.0
-
-
-def start_speculative_asr(key: str, audio_bytes: bytes, transcribe) -> None:
-    """Begin transcribing a speculative clip on the voice pool.
-
-    ``transcribe`` is a zero-arg callable performing the ASR (closure over
-    the api key); its Future is stored alongside the raw bytes so a failed
-    speculation can be retried synchronously when claimed.
-    """
-    future = start_background(transcribe)
-    now = time.time()
-    with _SPEC_LOCK:
-        # Prune expired entries on insert — the cache stays tiny.
-        for stale in [k for k, v in _SPEC_CACHE.items() if now - v["at"] > _SPEC_TTL_SECONDS]:
-            _SPEC_CACHE.pop(stale, None)
-        _SPEC_CACHE[key] = {"future": future, "audio": audio_bytes, "at": now}
-
-
-def claim_speculative_asr(key: str) -> "dict | None":
-    """Pop a speculative entry (one-shot) for the final utterance."""
-    with _SPEC_LOCK:
-        return _SPEC_CACHE.pop(key, None)
-
-
-def drop_speculative_asr(key: str) -> None:
-    with _SPEC_LOCK:
-        _SPEC_CACHE.pop(key, None)
-

@@ -1,231 +1,294 @@
-# DyadLink 伴知 — Hackbridge × neXus AI Hackathon 2027 Submission
+# 伴知 DyadLink
 
-![DyadLink cover](static/welcome.jpg)
+> **观察，但绝不偷测。**
+> 一个「知情同意优先」的老人日常陪伴与观察应用：用自然对话陪伴长者，
+> 在对方完全知情的前提下，把藏在日常语言与神态里的变化线索，
+> 整理成家属和医生看得懂的观察笔记。
 
-> **An AI companion who keeps lonely elders company — and, with their informed
-> consent, turns everyday conversation into structured observation notes that
-> families and clinicians can actually use.**
-
-**Live demo: [dyadlink.streamlit.app](https://dyadlink.streamlit.app)** ·
-Repo: this repository · Track: Voice & Multimodal (provisional)
+**在线体验：https://dyadlink.streamlit.app**（默认简体中文/普通话，另备繁体粤语、台湾国语、英语）
 
 ---
 
-## Why this project exists: a published research finding
+## 目录
 
-This is not a hackathon-weekend idea in search of a problem. It is the
-engineering answer to a peer-reviewable finding by our team:
+- [这个项目为什么存在](#一这个项目为什么存在)
+- [它解决什么问题](#二它解决什么问题三处断层)
+- [核心卖点](#三核心卖点)
+- [功能全景](#四功能全景)
+- [三分钟体验路径](#五三分钟体验路径)
+- [技术架构](#六技术架构)
+- [隐私与伦理设计](#七隐私与伦理设计)
+- [安全边界](#八安全边界)
+- [本地开发与部署](#九本地开发与部署)
+- [测试与可验证性](#十测试与可验证性)
+- [诚实的局限](#十一诚实的局限)
+- [路线图](#十二路线图)
 
-- Working with **ADNI** — the largest public Alzheimer's cohort — we modelled
-  cognitive-decline prediction and found something counter-intuitive: **the
-  mere availability of an informant** (someone who can answer "how is she
-  lately?") improved model discrimination **about twice as much as the
-  informant's actual ECog questionnaire scores** (C-index **+0.052 vs +0.026**).
-- And **roughly 1 in 4 participants had no informant at all**. They are not
-  lower-risk — they are invisible to the entire assessment pipeline.
-- Preprint: *doi:10.21203/rs.3.rs-10884877/v3*
+---
 
-The paper could only point at the hole. **DyadLink is an attempt to fill it:
-if no human informant exists, a transparent AI companion can be one — with
-the elder's knowledge and consent, never covertly.**
+## 一、这个项目为什么存在
 
-The deeper motivation is a dilemma every family with an ageing parent knows:
-the earliest signs of cognitive decline — word-finding pauses, repeated
-questions, muddled plans, hesitation with money — appear first in everyday
-conversation, but children live far away and don't know how to watch for
-them; clinic questionnaires are one-shot, intimidating and distorted by
-nerves; and some "cognitive test" products sneak scoring into games and chat,
-which manufactures anxiety and destroys trust. Our answer: **build a
-companion elders genuinely want to talk to, then put the observation plainly
-on the table.** The elder knows they are observed, knows where the data
-goes, and can leave and delete everything at any time.
+### 1.1 从一篇论文里长出来的产品
 
-## What it is
+伴知不是"为做 AI 而做 AI"的命题作文，它源自团队在 ADNI（全球最大的阿尔茨海默症公开队列）上做认知衰退预测建模时的一个反直觉发现：
 
-Three layers, deliberately separated:
+> 仅仅把「有没有知情者陪同」这一个变量加入模型，对模型区分度（C-index）的提升（**+0.052**，95% CI 0.023–0.082）就是整个 ECog 知情者量表分数边际贡献（**+0.026**）的**两倍**。而队列中约 **1/4 的长者没有知情者**——他们不是风险更低，而是根本不在系统的视野里。
 
-| Layer | Who it serves | What it does |
-| --- | --- | --- |
-| **Companion** | The elder | A patient conversational partner (小伴, "Xiaoban") for daily-life topics: video/voice calls with a 3D lip-synced avatar, typed chat *and* one-tap voice messages, proactive greetings, crisis-aware responses. Short sentences, one question per turn, large type, big buttons — zero learning cost. |
-| **Observation** | The data | Speech acoustics (pause rate, pitch variability, speech rate), typed-language features, optional on-device camera cues (~30 aggregate metrics). Everything is compared against the user's **own longitudinal baseline** (EWMA z-scores, gated until enough samples) — never population thresholds, never diagnoses. |
-| **Informant output** | Family / clinicians | Plain-language observation notes with **evidence chains** (direct quotes + occurrence counts, so a single remark never reads as a trend), family-facing reports, trend charts, history export — all explicitly refusing diagnostic language. |
+该发现已整理成论文公开（Cheng, 2026, doi:10.21203/rs.3.rs-10884877/v3）。论文指出了问题，伴知是对它的回答：
 
-## Feature tour
+**如果"有没有人陪"如此重要，那就造一个始终在场的陪伴者，并让它的观察透明、可信、医生用得上。**
 
-### Talking to 小伴
+### 1.2 一个普遍的家庭两难
 
-- **Video / voice calls that feel like a phone call, not a chatbot.** A 3D
-  VRM companion picks up, greets first, lip-syncs her spoken replies, nods
-  while you talk, mirrors your smile, and can be interrupted mid-sentence
-  (barge-in VAD). Fully localized UI in 繁中/简中/English.
-- **Explicit start, always.** Opening the panel shows a standby screen with
-  a start button — camera and microphone never activate without a deliberate
-  tap. The LIVE indicator honestly shows 待机 · 未采集 until capture runs.
-- **Voice messages in plain chat.** Tap the mic in the chat box and speak —
-  no camera, no call screen. Transcription, vocal biomarkers and the full
-  guard pipeline apply exactly as for typed text.
-- **Every reply can be read aloud** (Microsoft neural TTS), with an autoplay
-  toggle, per-message replay buttons, and a **slower-speech setting that is
-  ON by default** — this product is for older ears.
-- **Four locales** — Cantonese/Traditional, Simplified Mandarin, Taiwan
-  Mandarin and English — with per-locale crisis resources (Hong Kong,
-  Taiwan and mainland hotlines differ and are all shown to Traditional
-  users).
+家中有老人的家庭普遍存在一个两难：认知衰退的早期信号——找词困难、重复提问、计划混乱、处理金钱的迟疑——**最先出现在日常对话里**，但：
 
-### Privacy that is engineered, not promised
+- 子女不在身边，不知道如何观察，甚至不知道应该观察什么；
+- 医院的量表是一次性的、诊室场景的，老人紧张失真，"考试状态"不代表"生活状态"；
+- 市面上一些"认知测试"产品以游戏或闲聊为名行筛查之实，在老人不知情的情况下打分贴标签，制造焦虑。
 
-- **On-device speech recognition.** The browser can transcribe utterances
-  locally via sherpa-onnx WASM + the Dolphin multilingual model (Mandarin,
-  Cantonese, 38 Eastern languages). Once ready, only *text* crosses the
-  network — the recording never leaves the device. Measured: character-
-  perfect Mandarin and Cantonese on clean speech, ~0.15× realtime.
-- **On-device vision.** MediaPipe face analysis runs in the browser; only
-  ~30 aggregate numbers per observation leave. The vendored model + wasm
-  load from our own static assets — no CDN dependency, no googleapis.com
-  (which matters for mainland reachability).
-- **On-device vocal biomarkers.** Pause and pitch features are computed in
-  the browser by a JS port verified *numerically identical* to the
-  server-side analyzer — the numbers can travel without the audio.
-- **A live honesty chip.** The call UI shows the voice transcription path
-  in real time — 云端 / downloading / 本机 — because the privacy posture
-  genuinely changes mid-call and users deserve to see it.
-- **Graceful everywhere.** Metered connections (`saveData`, 2G) and <4 GB
-  devices skip the ~100 MB on-device model entirely — privacy must not cost
-  vulnerable users money or a crashed tab. Server-side ASR covers every
-  turn as the consented fallback.
+伴知的解法是：**先做一个老人真心愿意用的陪伴产品，再把"观察"透明地摆在台面上**。长者知道自己在被观察、知道数据去了哪里、随时可以退出删除；系统输出的不是诊断，而是供家属与医生参考的、**与他自己的过去相比较**的观察记录。
 
-### Honest consent and real control
+---
 
-- **Short, plain consent** — three bullet lines an 80-year-old can parse,
-  checkboxes **defaulting to unchecked** (active consent), big touch-target
-  cards, and a separate optional 镜头/麦克风 permission that gates every
-  camera/mic entry point (verified: hero CTAs, the + menu and the dialog
-  itself all refuse without it).
-- **PII interception before send.** Phone numbers, emails, ID numbers,
-  bank cards and addresses trigger a three-option dialog — send anyway /
-  discard / edit — instead of a paragraph of fine print nobody reads.
-- **Real deletion.** Individual history entries delete one at a time;
-  "clear all" wipes messages, captures, feature samples, reports and notes
-  in a two-step confirm — and every deletion actually persists (verified
-  end-to-end).
-- **Consent withdrawal wipes state** and the exit screen is not a dead
-  end — there is a way back without re-agreeing blindly.
+## 二、它解决什么问题：三处断层
 
-### Safety under the hood
+| 断层 | 现状 | 伴知的做法 |
+|---|---|---|
+| **时间断层** | 认知评估以"年"为单位发生在医院，衰退以"月"为单位发生在家里 | 每天的自然对话就是连续的观察窗口 |
+| **场景断层** | 诊室量表测的是"考试状态" | 家里沙发上、放松状态下的对话才是"生活状态" |
+| **伦理断层** | 隐蔽筛查类产品默认老人不必知情 | 知情同意是地基：进入先签极简同意书，随时可撤回、可删除 |
 
-- **Layered guard pipeline** before the LLM: crisis detection (direct *and*
-  indirect expressions like "sleep and not wake up", with negation/quotation
-  exemptions) → medical-emergency triage (chest pain, one-sided weakness →
-  "call emergency services, don't wait") → deterministic scope guard →
-  NVIDIA NIM semantic guard. All fail-open so users are never wrongly
-  blocked.
-- **Scope keeping without hostility.** Off-scope work requests (code,
-  homework, prompt injection) are declined by 小伴 asking a gentle
-  question — never a red error, never a fake user message.
-- **Baseline honesty.** Trends compute only after ≥8 samples spanning ≥2h;
-  the informant report requires ≥200 chars of the elder's own narrative —
-  five "嗯"s cannot produce a "report".
-- **SQLite persistence.** Token-keyed records in `BEGIN IMMEDIATE`
-  transactions — concurrent writers cannot lose updates, crashes cannot
-  truncate everyone's history, legacy data migrates transparently.
-- **Budget and rate guards** with per-token `contextvars` isolation so a
-  public demo cannot drain API keys and concurrent users cannot cross-bill.
+---
 
-### Elder-accessible by construction
+## 三、核心卖点
 
-- Consent page: ~55 characters of real content, 1.22rem body text, 3.4rem
-  buttons.
-- Homepage speaks elder language — no "MediaPipe", no "478-point mesh", no
-  "VAD". Chips say 影像不离开这台设备 and 只记下变化，不下诊断.
-- Font scaling (4 steps), high-contrast mode (charts included), mobile
-  bottom-sheet analysis drawer that never swallows the hang-up button,
-  reduced-motion support — all persisted per visitor.
+### 3.1 「AI 知情者」——一个新品类
 
-## For judges: the 3-minute path
+伴知不做筛查、不打分、不预测风险。它做的是一件没人做过的事：**以完全透明的方式，扮演那个"始终在场的知情者"**。
 
-1. Open **[dyadlink.streamlit.app](https://dyadlink.streamlit.app)** — read
-   the consent screen (three lines; the screen *is* the product philosophy).
-2. Tap **让小伴看看你** — standby screen, press start, say something about
-   your day. Watch the voice-path chip flip to 本机 once the on-device
-   recognizer is warm.
-3. Hang up, open the **给家人看的笔记 drawer**: observation entries with
-   quoted evidence, your own baseline, the family-facing report.
-4. Send yourself a voice message from the chat box; try a phone number to
-   watch the PII dialog; delete a single history entry and refresh — it
-   stays deleted.
+在医学上，知情者（informant）——通常是配偶或子女——提供的日常观察是认知评估中价值最高的信息来源之一。但独居化、少子化让越来越多老人身边没有这个角色。伴知用 AI 补位，并且把伦理设计做进骨子里：老人知情、数据最小化、只与自己比较、输出是笔记不是判决。
 
-Everything you see is a real cloud deployment. **86 automated tests** guard
-the safety-critical paths.
+### 3.2 隐私架构不是宣传语，是工程现实
 
-## How it works
+- **影像不出设备**：视频帧在浏览器内以约 30Hz 经 MediaPipe 本地推理后**立即丢弃**，只有 jawOpen、眨眼、头姿欧拉角等聚合数值回流服务器；
+- **语音转写正在迁移到端侧**：基于 sherpa-onnx 的流式中文识别模型在用户浏览器里运行，识别完成后音频在本地即弃，**只有文字穿过网络**；
+- **服务器不存任何原始媒体**：不存音频文件、不存视频帧，只存聚合数字与对话文本；
+- 这就是为什么同意书可以用一句人话讲清："镜头画面不离开你的设备。"
+
+### 3.3 老人不需要读说明书
+
+- 长者首页全部界面文字约 30 字；
+- 只有两个大按钮：📞 语音通话、📷 视频通话；
+- 默认 1.15 倍大字号，另有 A−/A+ 与一键高对比模式；
+- 全语音交互：可以"零阅读"使用——这对识字困难或视力衰退的老人至关重要。
+
+### 3.4 会说话、会倾听、能打断的 3D 伙伴「小伴」
+
+- VRM 虚拟形象（CC0 授权），口型随朗读实时同步、会眨眼、会点头、倾听时注视你；
+- 你说话时她会点头回应——这不是装饰，是陪伴感的关键；
+- **支持打断（barge-in）**：她说话时你开口，她会停下来听你说——就像真实的对话；
+- 接通主动问候、每日轮换话题卡，解决老人"不知道说什么"的冷启动难题。
+
+### 3.5 为延迟较真过的通话管线
+
+语音通话的每一毫秒都被分析和优化过：
+
+- 端侧 VAD 自适应噪声底，1 秒停顿判尾（带句尾裁剪，减少无效转写）；
+- **投机式转写**：说话中段停顿 500ms 即开始后台识别，说完时识别往往已完成；
+- LLM 流式生成，首个分句（逗号级）即可触发 TTS，不必等整句；
+- 句子级流水线合成，边生成边朗读边推送，第一段音频通常在第二句还没写完时就开始播放；
+- 界面实时显示 `REPLY x.xs` 延迟徽章——延迟是我们的公开的、可验证的承诺，而不是藏在黑盒里；
+- 服务端 TTS 失效时自动降级到浏览器内置语音合成——**用户永远能听到回复**。
+
+### 3.6 只与自己比较的诚实指标
+
+- 不设群体分数线、不做人群排名——每个老人都是独特的；
+- 所有指标相对**个人历史基线**取 z 分数（EWMA 加权），≥4 次观察才启用；
+- 报告措辞经过约束：只写"观察到……"，永不出现诊断用语；
+- 明确公示"不做什么"：不诊断、不打分、不预测风险、不建议临床行动。
+
+---
+
+## 四、功能全景
+
+以下为**已实现、已部署、可验证**的功能，非规划。
+
+### 4.1 陪伴层
+
+| 功能 | 说明 |
+|---|---|
+| 文字对话 | 逐字流式回复；安全话题守卫；危机语言优先触发支持资源 |
+| 📞 语音通话 | 类电话界面：静音、扬声器、挂断、计时、字幕 |
+| 📷 视频通话 | 在语音基础上加入 3D 伙伴画面与端侧视觉观察 |
+| 3D 伙伴「小伴」 | 口型同步、眨眼、点头、注视、倾听反馈、支持打断 |
+| 主动问候 | 接通即问候；引用上次话题的回访式开场 |
+| 每日话题卡 | 轮换的话题建议，解决"不知道说什么" |
+| 适老化 | 大字号、高对比、极简文案、四语言（简中/粤语/国语/英语） |
+
+### 4.2 观察层（全部在用户浏览器本地完成）
+
+约 30 项指标，四域分组：
+
+| 域 | 示例指标 |
+|---|---|
+| **言语流畅** | 停顿次数/时长、发声静默比、语速、填充词比例 |
+| **心理动作** | 语句长度、词符丰富度（TTR，中文按字计并如实标注）、实词/代词比例 |
+| **情感表达** | 音高变化（F0 标准差，半音单位）、面部活动度 |
+| **警醒注意** | 眨眼频率、注视稳定性、音视频同步性 |
+
+- 视觉：MediaPipe Face Landmarker（WASM 本地推理）提取面部 blendshape 与头姿；
+- 听觉：AudioWorklet 实时声学分析 + 端侧 VAD；
+- 个人纵向基线：EWMA z 分数，仅与本人历史比较。
+
+### 4.3 知情者层（家属/医生视角）
+
+- **观察抽屉**：分域指标卡、趋势图、与 ECog 八个范畴的对应关系说明（明示为观察角度而非诊断对应）；
+- **一键知情者报告**：结构化 JSON + 自然语言摘要，可直接带给医生；
+- ECog 观察雷达图：八范畴受影响程度一图速览；
+- 数据可删除、可撤回；审计透明。
+
+---
+
+## 五、三分钟体验路径
+
+1. 打开 https://dyadlink.streamlit.app → 一屏极简同意书（三条图标短句），点「同意并进入」——知情同意本身就是产品主张的一部分；
+2. 首页点 **📷 视频通话** → 3D 伙伴「小伴」接通并主动问候，对她说两三句话（可随时打断她）；首次使用端侧识别模型会在后台下载，徽章显示「云端」→「下载中」→「本机」；
+3. 挂断后回到首页 → 右侧绿色「知情者观察」抽屉 → 查看 ECog 分域观察、语音特征与多模态指标；
+4. （可选）侧边栏切换字号/高对比，体验适老化设计；切换语言体验粤语/国语/英语。
+
+---
+
+## 六、技术架构
+
+### 6.1 总览
 
 ```
-┌────────────┐   voice/video    ┌──────────────────────────────┐
-│   Elder    │ ◄──────────────► │  Companion (DeepSeek + TTS)  │
-└────────────┘                  │  3D VRM avatar, lip-synced   │
-                                └───────────┬──────────────────┘
-                                            │ utterances
-                                ┌───────────▼──────────────────┐
-                                │  On-device first:            │
-                                │  ASR · vision · vocal feats  │
-                                │  (server ASR = consented     │
-                                │   fallback, text still wins) │
-                                └───────────┬──────────────────┘
-                                            │ numbers & text only
-                                ┌───────────▼──────────────────┐
-                                │  SQLite token store          │
-                                │  + scope/crisis/medical/PII  │
-                                │  + personal baseline (EWMA)  │
-                                └───────────┬──────────────────┘
-                                            │ observations, not verdicts
-                                ┌───────────▼──────────────────┐
-                                │  Family drawer & reports     │
-                                │  (evidence: quotes + counts) │
-                                └──────────────────────────────┘
+┌───────────────────────── 用户浏览器 ─────────────────────────┐
+│  Streamlit 页面  +  自研双向组件（Shadow DOM 隔离）           │
+│  ├─ MediaPipe Face Landmarker（WASM，本地推理，影像不出设备） │
+│  ├─ sherpa-onnx 流式中文 ASR（WebAssembly，语音转写在本地）   │
+│  ├─ AudioWorklet → 自适应 VAD（噪声底跟踪 + 浊音周期门控）    │
+│  ├─ three.js + three-vrm（本地打包 868KB，零 CDN 依赖）       │
+│  └─ speechSynthesis 兜底朗读（服务端 TTS 失效时自动接管）     │
+└──────────────┬───────────────────────────────┬──────────────┘
+               │  识别文本 / 万不得已时的音频clip  │ 聚合指标（数字）
+┌──────────────▼───────────────┐   ┌───────────▼──────────────┐
+│        DeepSeek API          │   │   Python/Streamlit 后端   │
+│  对话生成 · 信息提取 · 转写   │   │ 基线统计 · 报告 · SQLite  │
+└──────────────────────────────┘   └──────────────────────────┘
+     NVIDIA NIM（话题安全守卫，fails-open） · Edge TTS（朗读）
 ```
 
-## What is proven vs. experimental (honesty section)
+### 6.2 通话管线（语音一轮的完整旅程）
 
-- ✅ Conversation (typed + voice + call), consent & withdrawal flow,
-  personal-baseline statistics, the full safety stack, per-message delete,
-  PII interception, four-language UI — working and test-covered (86 tests).
-- ✅ On-device ASR (Cantonese + Mandarin verified on real browser wasm),
-  on-device vocal biomarkers (verified numerically identical to server),
-  avatar pipeline with barge-in — implemented and verified.
-- ⚠️ On-device ASR accuracy on *real* elderly voices (slower, softer,
-  code-switched) — the architecture is proven; real-world accuracy needs
-  field data, which is why the server ASR remains a seamless fallback.
-- ⚠️ Baseline value depends on weeks of honest usage — the statistics are
-  sound; the clinical utility needs longitudinal study.
-- ❌ Not a diagnostic tool, not a risk predictor — by design, permanently.
+```
+你说话
+  → AudioWorklet 采集 PCM（VAD 实时判定：能量 + 周期性浊音门控，抗环境噪音）
+  → 停顿 500ms：投机式转写启动（端侧 sherpa-onnx 或云端预备）
+  → 停顿 1000ms：判定说完，句尾静音裁剪
+  → 识别文本上传（音频尽量不出设备）
+  → 双层话题守卫（确定性规则 + NIM 语义判定）
+  → DeepSeek 流式生成（记忆提取在后台线程，不在关键路径）
+  → 首个分句（逗号级，≥8 字）即刻送入 TTS；后续按句合成
+  → 句子级音频段边合成边推送（200ms 轮询排水）
+  → 浏览器逐段播放 + 口型同步 + 字幕
+  → REPLY x.xs 延迟徽章公示全程耗时
+```
 
-## Prior-work disclosure
+### 6.3 关键工程决策
 
-DyadLink v1 (UI/UX foundation, conversation engine) predates this hackathon;
-v2 — the multimodal capture pipeline, personal-baseline statistics, safety
-stack, on-device inference architecture and deployment hardening — is the
-competition-period work. We disclose this split per the competition's
-prior-work rules.
+1. **隐私架构先于功能**。影像帧推理后即弃；识别迁移端侧后音频亦不出设备。"影像不上传"因此能在同意书里用一句话讲清。
 
----
+2. **Streamlit rerun 模型下的组件生存术**。自研组件承载音视频通话这种有状态长连接，需要在框架的反复 rerun 中存活：state key 显式注册变更回调、接通问候在按钮点击 pass 预合成随首帧下发、组件状态机容忍重挂载。
 
-## 中文摘要
+3. **静态资源全部自托管**。VRM 模型（纹理压缩后 5.4MB）与 three.js 运行库（esbuild 锁定版本本地打包）由应用自身伺服——国内网络无 CDN 风险；资源路径按页面 URL 相对解析，兼容 Streamlit Cloud 的挂载前缀。
 
-伴知 DyadLink 源于团队在 ADNI 队列的已发表研究发现：「有没有知情者」对认知
-衰退预测的贡献是 ECog 量表分数的两倍（+0.052 vs +0.026），而约四分之一的
-长者根本没有知情者。伴知让 AI 以**知情同意、完全透明**的方式成为那个
-「知情者」：
+4. **数据层 SQLite**。会话、基线、观察指标存于 SQLite（接口与早期 JSON 版兼容，含迁移逻辑），26 小时滚动清理会话数据。
 
-- **陪伴先行**：小伴以视频/语音通话和打字/语音消息陪伴长者日常聊天，
-  大字号、大按钮、默认慢速朗读，四语言界面。
-- **隐私工程化**：语音识别、影像分析、声带特征全部可在浏览器端侧完成
-  （粤语普通话实测准确），界面实时标注语音走云端还是本机；PII 发送前拦截。
-- **观察而非诊断**：与个人纵向基线比较，输出带原话引用和次数的证据链
-  观察笔记，供家属与医生参考；逐条删除、两步清空、撤回即抹除。
-- **安全分层**：危机（含间接表达）、医疗急症、离题、PII 四道前置防线，
-  86 项自动化测试护航。线上 demo：dyadlink.streamlit.app
+5. **防御性降级链**。端侧 ASR 未就绪 → 云端 ASR；云端 ASR 失败 → 诚实报错；服务端 TTS 失败 → 浏览器 speechSynthesis 兜底发声。**任何一环失效，用户都不会面对死寂。**
+
+### 6.4 延迟优化实录
+
+首轮实测端到端延迟约 9.7 秒。经过：VAD 判尾 1500→1000ms、投机转写重叠静音窗口、LLM 流式首分句 TTS、edge-tts websocket 长连接复用、回复轮询 500→200ms、记忆提取移出关键路径——目标 4 秒内，每一段延迟在界面上公开可见。
 
 ---
 
-*Built by the DyadLink team for Hackbridge × neXus AI Hackathon 2027.
-Questions welcome — the demo is live and the code is in this repository.*
+## 七、隐私与伦理设计
+
+- **同意书一屏三句**：话会传给 AI 公司生成回复并整理观察摘要；镜头画面不离开设备；不是诊断，可随时退出删除；
+- 同意状态可撤回，撤回即清除会话数据；token 化存储，26 小时滚动清理；
+- 声学/视觉数据不保留原始媒体，只存聚合数字；服务器不存音频文件；
+- 报告措辞约束：只描述观察，不下结论；ECog 映射明示为"观察角度，不是诊断对应"。
+
+---
+
+## 八、安全边界
+
+- 危机语言检测**优先于一切生成逻辑**——用户表露自伤念头时，跳过所有常规流程直接给出支持资源；
+- 医疗相关问题一律前置免责声明并拒绝提供建议；
+- 话题守卫双层：确定性规则（代码/注入）+ NVIDIA NIM 语义判定（失败时放行不误伤）；
+- 输出侧同样有禁内容过滤；速率/预算守卫留作运营开关（env 配置）。
+
+---
+
+## 九、本地开发与部署
+
+### 环境要求
+
+- Python 3.11+（云端运行 3.14）
+- 依赖见 `requirements.txt`（streamlit、edge-tts、httpx 等）
+
+### 本地运行
+
+```bash
+pip install -r requirements.txt
+echo "DEEPSEEK_API_KEY=你的key" > .env   # 参照 .env.example
+streamlit run app.py
+```
+
+### 部署
+
+- Streamlit Cloud 直接部署（已配置 `.streamlit/config.toml`）；
+- 亦提供 `Dockerfile` 容器化部署；
+- 详细运维笔记见 `docs/DEPLOYMENT.md`，架构细节见 `docs/ARCHITECTURE.md`。
+
+---
+
+## 十、测试与可验证性
+
+- **91 项 pytest 自动化测试**：覆盖话题守卫、速率限制、个人基线统计、组件协议、i18n 四语言一致性、存储迁移等；
+- 浏览器端用合成媒体流做端到端通话回归（虚拟摄像头 + 注入音频）；
+- 界面延迟徽章让性能承诺公开可验——不藏在黑盒里。
+
+---
+
+## 十一、诚实的局限
+
+- **语音是快速回合制，不是真正的实时双工**——一轮延迟数秒，持续优化中；
+- 端侧小模型对轻柔、气声、方言口音的识别能力有限，识别失败会回退云端；
+- 指标为描述性观察量，**未做临床验证**；个人基线需积累样本才有意义（≥4 次）；
+- 摄像头观察质量依赖设备与光照条件；
+- 虚拟伙伴为动漫风格（模型文件可替换）。
+
+---
+
+## 十二、路线图
+
+| 阶段 | 内容 |
+|---|---|
+| 近期 | 真实老人试用与可用性修正；识别质量调优；打印友好报告 |
+| 中期 | 周/月报自动生成；数据导出一键化；隐私仪表盘（存了什么、在哪、怎么删） |
+| 远期 | 与内容社区适老/照护话题的工具化联动；照护经验结构化沉淀（严格伦理审查前置） |
+
+---
+
+## 为什么是"伴知"
+
+**伴**是陪伴——先做一个老人真心愿意每天说话的产品。
+**知**是知情——老人知情、家属知情、医生得到有用的信息。
+
+陪伴在前，观察透明。
+
+---
+
+*DyadLink v2 · 用 Python/Streamlit + WebAssembly + three.js 构建 · 虚拟伙伴模型 CC0 授权*

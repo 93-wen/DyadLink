@@ -452,6 +452,9 @@ function createSession(root, parentElement, cfg, setStateValue) {
   // Localize baked-in English labels once per mount. Static chrome text is
   // data-lbl keyed in the HTML; voice-state labels are applied in renderHud.
   const lbl = (key, fallback) => L[key] || fallback;
+  // Hoisted above the label-setup block: updateLiveChip() runs there,
+  // and a `let` in its temporal dead zone throws before initialization.
+  let running = false;
   const statics = [
     [".dlv-companion .dlv-panel-h span", lbl("vlbl_companion", "COMPANION")],
     [".dlv-analysis .dlv-panel-h span", lbl("vlbl_analysis", "YOUR LIVE ANALYSIS")],
@@ -536,7 +539,6 @@ function createSession(root, parentElement, cfg, setStateValue) {
   let timer = null;
   let autoTimer = null;
   let samples = [];
-  let running = false;
   let startTs = 0;
 
   // Call-mode voice-turn state: a 16 kHz PCM tap feeds a lightweight energy
@@ -552,6 +554,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
   let segQueue = [];
   let segPlaying = false;
   let loadedSegCount = 0;
+  let spokenFallbackId = null;
   let lastReplyId = null;
   let pendingReply = null;
   let spkGain = null;
@@ -1487,7 +1490,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
     const thr = Math.max(vad.noise * 2.2, 0.01);
     const loud = rms > thr;
-    const voiced = (voice || 0) > 0.35;
+    const voiced = (voice || 0) > 0.2;
     if (!vad.inSpeech) {
       if (loud) {
         vad.inSpeech = true;
@@ -1511,8 +1514,27 @@ function createSession(root, parentElement, cfg, setStateValue) {
     } else {
       vad.unvoicedTicks += 1;
     }
+    // Real-room robustness: bare energy cannot define speech activity.
+    // Ambient noise (fans, traffic, keyboard, room reverb) fluctuates and
+    // a single noisy frame above the threshold would otherwise zero the
+    // accumulated silence forever — the exact "stuck speaking" failure.
+    // Speech is strongly periodic (vowels carry every syllable); noise is
+    // not. A frame counts as speech-active when it is loud AND periodic,
+    // or VERY loud (unvoiced consonants like s/sh/f are aperiodic but
+    // still speech). And silence is only broken by SUSTAINED activity
+    // (2+ consecutive active frames) — isolated noise spikes no longer
+    // reset a nearly-complete turn-end silence.
+    const periodic = (voice || 0) > 0.2;
+    const active = loud && (periodic || rms > thr * 1.8);
+    if (active) {
+      vad.activeRun = (vad.activeRun || 0) + 1;
+    } else {
+      vad.activeRun = 0;
+    }
     if (loud) {
       vad.speechTicks += 1;
+    }
+    if (vad.activeRun >= 2) {
       if (vad.specStarted && vad.silenceTicks > 0) vad.specInvalid = true;
       vad.silenceTicks = 0;
     } else {
@@ -1549,7 +1571,8 @@ function createSession(root, parentElement, cfg, setStateValue) {
     if ((silenceMs >= 1000 && speechMs >= 350) || durS >= 30) {
       // Same gate at emission: don't upload noise clips to the ASR.
       if (voicedFrac >= 0.15) {
-        emitUtterance();
+        console.log("[dlv] emitting, speechMs", speechMs, "voicedFrac", voicedFrac);
+      emitUtterance();
       } else {
         vad.inSpeech = false;
         vad.speechTicks = 0;
@@ -1625,6 +1648,19 @@ function createSession(root, parentElement, cfg, setStateValue) {
   }
 
   function emitUtterance() {
+    try {
+      emitUtteranceInner();
+    } catch (err) {
+      console.error("emitUtterance failed", err);
+      // Never wedge the turn state: reset so the next utterance is clean.
+      vad.inSpeech = false;
+      vad.speechTicks = 0;
+      vad.silenceTicks = 0;
+      vad.speechStartSample = 0;
+    }
+  }
+
+  function emitUtteranceInner() {
     const trailingSilenceTicks = vad.silenceTicks;
     vad.inSpeech = false;
     vad.speechTicks = 0;
@@ -1665,7 +1701,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     // device can't run the model — the clip goes to the server-side ASR
     // the user consented to. The two payloads are mutually exclusive:
     // {text} means the audio stayed here, {pcm} means it didn't.
-    const durMs = Math.round((total / audioCtx.sampleRate) * 1000);
+    const durMs = Math.round((merged.length / audioCtx.sampleRate) * 1000);
     const tsNow = Date.now();
     const sendServer = () => {
       const wav = encodeWavPcm16(pcm16, 16000);
@@ -1680,6 +1716,16 @@ function createSession(root, parentElement, cfg, setStateValue) {
     vad.awaitingSince = performance.now();
     const asr = window.DlvAsr;
     const sendLocal = (text) => {
+      if (typeof text === "string" && !text.trim()) {
+        // Recognizer heard nothing intelligible — most likely noise that
+        // passed the voicing gate. Uploading an empty turn would make the
+        // server attempt ASR on missing audio and reply with a confusing
+        // service error. Treat it as a noise abort instead.
+        console.log("[dlv] empty transcription, dropping noise turn");
+        vad.awaitingReply = false;
+        if (running) callCaption();
+        return;
+      }
       if (text === null || text === undefined) {
         // Local inference failed — fall back to the server clip upload
         // rather than silently dropping the user's turn.
@@ -1707,8 +1753,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
     } else if (vad.specTs && !vad.specLocal && !vad.specInvalid) {
       // The clip already went up mid-silence and server-side ASR is running
       // or done — reference it instead of uploading the same bytes again.
+      const wavFinal = encodeWavPcm16(pcm16, 16000);
       setStateValue("utterance", {
         spec_ts: vad.specTs,
+        pcm: bytesToBase64(wavFinal),
         ts: tsNow,
         dur_ms: durMs,
         vocal: vocal || undefined,
@@ -1723,6 +1771,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     vad.specInvalid = false;
     vad.turnSentAt = performance.now() - trailingSilenceTicks * TICK_MS;
     vad.speechStartSample = 0;
+    console.log("[dlv] utterance sent", { durMs: durMs });
     setStatus(L.call_waiting || "Sent — waiting for reply…");
   }
 
@@ -1884,6 +1933,27 @@ function createSession(root, parentElement, cfg, setStateValue) {
     const fresh = segments.length ? b64s.slice(startIndex) : b64s;
     if (fresh.length) {
       enqueueSegments(fresh, reply.timings);
+    } else if (!b64s.length && startIndex === 0 && reply.done && txt && window.speechSynthesis && spokenFallbackId !== reply.id) {
+      // Server-side synthesis produced nothing (edge-tts is frequently
+      // blocked from datacenter IPs). The text is here — speak it with the
+      // browser's own voices rather than leaving the user in silence.
+      spokenFallbackId = reply.id;
+      try {
+        const utter = new SpeechSynthesisUtterance(txt);
+        const zhVoice = window.speechSynthesis.getVoices().find((v) => v.lang && v.lang.toLowerCase().startsWith("zh"));
+        if (zhVoice) utter.voice = zhVoice;
+        utter.rate = 0.95;
+        setAvatarState("speaking");
+        utter.onend = () => { if (running) callCaption(); };
+        window.speechSynthesis.speak(utter);
+        console.log("[dlv] reply spoken via browser TTS fallback");
+      } catch (err) {
+        console.error("[dlv] browser TTS fallback failed", err);
+      }
+      if (vad.turnSentAt) {
+        updateLatency(performance.now() - vad.turnSentAt, reply.timings);
+        vad.turnSentAt = 0;
+      }
     } else if (!b64s.length && startIndex === 0) {
       if (vad.turnSentAt) {
         updateLatency(performance.now() - vad.turnSentAt, reply.timings);
