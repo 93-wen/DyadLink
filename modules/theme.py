@@ -630,10 +630,19 @@ body:has(.obs-open-marker) .st-key-obs_drawer_btn { right: var(--drawer-w); }
     transition-duration: 0.01ms !important;
   }
 }
-"""
 
+
+/* mobile: keep the fixed composer from covering content (safe-area aware) */
+@media (max-width: 640px) {
+  .stMainBlockContainer {
+    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}
+
+"""
 CONTRAST_CSS = """
 :root { --ink: #000000 !important; --muted: #1a1a1a !important; --line: rgba(0,0,0,0.5) !important; --line-strong: #000000 !important; }
 .stApp { background: #ffffff !important; }
 .stApp::before { display: none; }
 """
+

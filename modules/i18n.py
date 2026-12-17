@@ -296,6 +296,26 @@ _TEXT = {
         "call_needs_sensor_consent": "你在同意頁沒有勾選鏡頭／咪高峰。想用通話功能，請在設定裡重新同意；純打字聊天不受影響。",
         "call_thinking": "思考中…",
         "call_peer_name": "小伴",
+        "vlbl_companion": "小伴",
+        "vlbl_analysis": "你的即時分析",
+        "vlbl_searching": "正在尋找人臉…",
+        "vlbl_voice": "聲音",
+        "vlbl_drawer": "查看狀態",
+        "vlbl_live": "LIVE · 本機分析",
+        "vlbl_standby": "待機",
+        "vlbl_idle": "待機",
+        "vlbl_listening": "聆聽中",
+        "vlbl_muted": "已靜音",
+        "vlbl_you_speaking": "你在說話",
+        "vlbl_pause": "停頓",
+        "vlbl_jaw": "口型",
+        "vlbl_blink": "眨眼",
+        "vlbl_smile": "微笑",
+        "vlbl_brow": "眉毛",
+        "vlbl_pitch": "俯仰",
+        "vlbl_yaw": "轉頭",
+        "vlbl_roll": "側傾",
+        "vlbl_gaze": "視線",
         "call_connecting": "接通中…",
         "call_hangup": "掛斷",
         "call_mic_on": "麥克風",
@@ -646,6 +666,26 @@ _TEXT = {
         "call_needs_sensor_consent": "你在同意页没有勾选镜头／麦克风。想用通话功能，请在设置里重新同意；纯打字聊天不受影响。",
         "call_thinking": "思考中…",
         "call_peer_name": "小伴",
+        "vlbl_companion": "小伴",
+        "vlbl_analysis": "你的即时分析",
+        "vlbl_searching": "正在寻找人脸…",
+        "vlbl_voice": "声音",
+        "vlbl_drawer": "查看状态",
+        "vlbl_live": "LIVE · 本机分析",
+        "vlbl_standby": "待机",
+        "vlbl_idle": "待机",
+        "vlbl_listening": "聆听中",
+        "vlbl_muted": "已静音",
+        "vlbl_you_speaking": "你在说话",
+        "vlbl_pause": "停顿",
+        "vlbl_jaw": "口型",
+        "vlbl_blink": "眨眼",
+        "vlbl_smile": "微笑",
+        "vlbl_brow": "眉毛",
+        "vlbl_pitch": "俯仰",
+        "vlbl_yaw": "转头",
+        "vlbl_roll": "侧倾",
+        "vlbl_gaze": "视线",
         "call_connecting": "接通中…",
         "call_hangup": "挂断",
         "call_mic_on": "麦克风",
@@ -995,6 +1035,26 @@ _TEXT = {
         "call_needs_sensor_consent": "You did not consent to camera/microphone on the consent page. Type chat still works; re-consent in settings to use calls.",
         "call_thinking": "Thinking…",
         "call_peer_name": "Xiaoban",
+        "vlbl_companion": "Companion",
+        "vlbl_analysis": "Your live analysis",
+        "vlbl_searching": "Searching for face…",
+        "vlbl_voice": "Voice",
+        "vlbl_drawer": "Status",
+        "vlbl_live": "LIVE · ON-DEVICE",
+        "vlbl_standby": "Standby",
+        "vlbl_idle": "Idle",
+        "vlbl_listening": "Listening",
+        "vlbl_muted": "Muted",
+        "vlbl_you_speaking": "You · speaking",
+        "vlbl_pause": "Pause",
+        "vlbl_jaw": "Jaw",
+        "vlbl_blink": "Blink",
+        "vlbl_smile": "Smile",
+        "vlbl_brow": "Brow",
+        "vlbl_pitch": "Pitch",
+        "vlbl_yaw": "Yaw",
+        "vlbl_roll": "Roll",
+        "vlbl_gaze": "Gaze",
         "call_connecting": "Connecting…",
         "call_hangup": "End",
         "call_mic_on": "Mic",
@@ -1135,6 +1195,35 @@ def _select_speech_language() -> None:
     selected = st.session_state.get(LANGUAGE_OPTION_KEY)
     st.session_state[SPEECH_LANGUAGE_KEY] = LANGUAGE_BY_OPTION[selected]
     clear_tts_audio()
+    try:
+        from modules import session_store
+        from modules.browser_history import current_token
+
+        token = current_token()
+        settings = session_store.get_settings(token)
+        settings["speech_language"] = LANGUAGE_BY_OPTION[selected]
+        session_store.save_settings(token, settings)
+    except Exception:
+        pass  # persistence is best-effort; the selector still works
+
+
+def restore_language_preference() -> None:
+    """Apply the visitor's persisted language once per session."""
+    if st.session_state.get("_language_restored"):
+        return
+    st.session_state["_language_restored"] = True
+    if st.session_state.get(SPEECH_LANGUAGE_KEY):
+        return
+    try:
+        from modules import session_store
+        from modules.browser_history import current_token
+
+        saved = session_store.get_settings(current_token()).get("speech_language")
+    except Exception:
+        return
+    if isinstance(saved, str) and saved in LANGUAGE_OPTIONS:
+        st.session_state[SPEECH_LANGUAGE_KEY] = saved
+        st.session_state[LANGUAGE_OPTION_KEY] = LANGUAGE_OPTIONS[saved]
 
 
 def render_language_selector(*, in_sidebar: bool = True) -> None:

@@ -1168,7 +1168,7 @@ def _vision_dialog_body() -> None:
         api_key and st.session_state.get(CONSENT_SESSION_KEY, False)
     )
     res = mount_vision_observer(
-        autostart=True,
+        autostart=False,  # explicit user action starts camera/mic (informed consent)
         key="vision_dialog_voice" if voice_only else "vision_dialog_capture",
         mode="call",
         video=not voice_only,

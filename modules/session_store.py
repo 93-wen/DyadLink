@@ -27,12 +27,19 @@ def _load() -> dict:
 
 
 def _save(store: dict) -> None:
+    """Atomic write: temp file + replace, so a crash mid-write never leaves
+    a truncated JSON that silently wipes everyone's history."""
+    import os
+
+    tmp = _STORE_PATH.with_suffix(".tmp")
     try:
-        _STORE_PATH.write_text(
-            json.dumps(store, ensure_ascii=False), encoding="utf-8"
-        )
+        tmp.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, _STORE_PATH)
     except OSError:
-        pass
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _record(token: str) -> dict:

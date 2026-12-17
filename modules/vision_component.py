@@ -138,7 +138,7 @@ _VISION_CSS = """
     radial-gradient(ellipse at center, transparent 60%, rgba(11, 27, 51, 0.28));
 }
 .dlv:not(.running) .dlv-self-tile::before {
-  content: "STANDBY"; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  content: attr(data-standby); position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.22em; color: var(--dim); z-index: 1;
 }
 .dlv-noface {
@@ -459,6 +459,26 @@ def _component_strings() -> dict[str, str]:
         "call_spk_off": tr("call_spk_off"),
         "call_ended": tr("call_ended"),
         "call_swap": tr("call_swap"),
+        "vlbl_companion": tr("vlbl_companion"),
+        "vlbl_analysis": tr("vlbl_analysis"),
+        "vlbl_searching": tr("vlbl_searching"),
+        "vlbl_voice": tr("vlbl_voice"),
+        "vlbl_drawer": tr("vlbl_drawer"),
+        "vlbl_live": tr("vlbl_live"),
+        "vlbl_standby": tr("vlbl_standby"),
+        "vlbl_idle": tr("vlbl_idle"),
+        "vlbl_listening": tr("vlbl_listening"),
+        "vlbl_muted": tr("vlbl_muted"),
+        "vlbl_you_speaking": tr("vlbl_you_speaking"),
+        "vlbl_pause": tr("vlbl_pause"),
+        "vlbl_jaw": tr("vlbl_jaw"),
+        "vlbl_blink": tr("vlbl_blink"),
+        "vlbl_smile": tr("vlbl_smile"),
+        "vlbl_brow": tr("vlbl_brow"),
+        "vlbl_pitch": tr("vlbl_pitch"),
+        "vlbl_yaw": tr("vlbl_yaw"),
+        "vlbl_roll": tr("vlbl_roll"),
+        "vlbl_gaze": tr("vlbl_gaze"),
     }
 
 

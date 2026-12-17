@@ -2,7 +2,7 @@ import streamlit as st
 
 from modules.browser_history import persist_token
 from modules.consent import render_consent_controls, render_required_consent
-from modules.i18n import render_language_selector, tr
+from modules.i18n import render_language_selector, restore_language_preference, tr
 from modules.ui import render_accessibility, render_global_styles
 
 
@@ -13,8 +13,9 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 render_global_styles()
-render_required_consent()
 persist_token()
+restore_language_preference()
+render_required_consent()
 render_language_selector()
 render_consent_controls()
 render_accessibility()

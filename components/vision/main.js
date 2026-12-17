@@ -317,6 +317,42 @@ function createSession(root, parentElement, cfg, setStateValue) {
   root.classList.toggle("call", callMode);
   root.classList.toggle("voice", !videoOn);
 
+  // Localize baked-in English labels once per mount. Static chrome text is
+  // data-lbl keyed in the HTML; voice-state labels are applied in renderHud.
+  const lbl = (key, fallback) => L[key] || fallback;
+  const statics = [
+    [".dlv-companion .dlv-panel-h span", lbl("vlbl_companion", "COMPANION")],
+    [".dlv-analysis .dlv-panel-h span", lbl("vlbl_analysis", "YOUR LIVE ANALYSIS")],
+    [".dlv-noface", lbl("vlbl_searching", "SEARCHING FACE…")],
+    [".dlv-voice-h span", lbl("vlbl_voice", "VOICE")],
+    [".dlv-drawer-toggle", lbl("vlbl_drawer", "ANALYSIS")],
+  ];
+  for (const [sel, text] of statics) {
+    const el = root.querySelector(sel);
+    if (el && text) el.textContent = text;
+  }
+  const liveChip = root.querySelector(".dlv-livechip");
+  if (liveChip) {
+    const dot = liveChip.querySelector("i");
+    liveChip.textContent = "";
+    if (dot) liveChip.appendChild(dot);
+    liveChip.append(lbl("vlbl_live", "LIVE · ON-DEVICE"));
+  }
+  const meterLabels = {
+    jaw: "vlbl_jaw", blink: "vlbl_blink", smile: "vlbl_smile", brow: "vlbl_brow",
+    pitch: "vlbl_pitch", yaw: "vlbl_yaw", roll: "vlbl_roll", gaze: "vlbl_gaze",
+  };
+  for (const [k, sk] of Object.entries(meterLabels)) {
+    const m = root.querySelector(`.dlv-m[data-k="${k}"] span`);
+    if (m && L[sk]) m.textContent = L[sk];
+  }
+  const selfTileEl = els[".dlv-self-tile"];
+  if (selfTileEl) selfTileEl.dataset.standby = lbl("vlbl_standby", "STANDBY");
+  const vstateInit = els[".dlv-vstate"];
+  if (vstateInit && vstateInit.textContent === "IDLE") {
+    vstateInit.textContent = lbl("vlbl_idle", "IDLE");
+  }
+
   const video = els[".dlv-video"];
   const statusEl = els[".dlv-status"];
   const faceEl = els[".dlv-face"];
@@ -645,23 +681,23 @@ function createSession(root, parentElement, cfg, setStateValue) {
     setMeter("gaze", gx, gazeText);
     if (vstateEl) {
       let cls = "dlv-vstate";
-      let label = "LISTENING";
+      let label = lbl("vlbl_listening", "LISTENING");
       if (!micOn) {
         cls += " mute";
-        label = "MUTED";
+        label = lbl("vlbl_muted", "MUTED");
       } else if (vad.inSpeech) {
         cls += " speak";
-        label = "YOU · SPEAKING";
+        label = lbl("vlbl_you_speaking", "YOU · SPEAKING");
       } else if (root.classList.contains("speaking")) {
         cls += " ai";
-        label = "COMPANION";
+        label = lbl("vlbl_companion", "COMPANION");
       }
       vstateEl.className = cls;
       if (vstateEl.textContent !== label) vstateEl.textContent = label;
     }
     if (pauseEl) {
       const quiet = micOn && !vad.inSpeech && lastVoiceT > 0 ? (t - lastVoiceT) / 1000 : 0;
-      pauseEl.textContent = quiet >= 0.6 ? `PAUSE ${quiet.toFixed(1)}s` : "";
+      pauseEl.textContent = quiet >= 0.6 ? `${lbl("vlbl_pause", "PAUSE")} ${quiet.toFixed(1)}s` : "";
     }
   }
 
@@ -682,7 +718,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     lastVoiceT = 0;
     if (vstateEl) {
       vstateEl.className = "dlv-vstate";
-      vstateEl.textContent = "IDLE";
+      vstateEl.textContent = lbl("vlbl_idle", "IDLE");
     }
     if (pauseEl) pauseEl.textContent = "";
     if (faceEl) faceEl.classList.remove("on");
