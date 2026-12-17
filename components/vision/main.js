@@ -1296,7 +1296,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
         // The turn pipeline is stuck or dead: stop polling.
         replyIncomplete = false;
       }
-      if ((vad.awaitingReply || replyIncomplete) && t - lastPingTs > 500) {
+      if ((vad.awaitingReply || replyIncomplete) && t - lastPingTs > 200) {
         lastPingTs = t;
         setStateValue("reply_ping", { ts: Date.now() });
       }
@@ -1493,6 +1493,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
         vad.inSpeech = true;
         vad.speechTicks = 1;
         vad.silenceTicks = 0;
+        vad.specStarted = false;
+        vad.specPromise = null;
+        vad.specTs = 0;
+        vad.specInvalid = false;
         vad.voicedTicks = voiced ? 1 : 0;
         vad.unvoicedTicks = voiced ? 0 : 1;
         vad.speechStartSample = Math.max(
@@ -1509,6 +1513,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
     if (loud) {
       vad.speechTicks += 1;
+      if (vad.specStarted && vad.silenceTicks > 0) vad.specInvalid = true;
       vad.silenceTicks = 0;
     } else {
       vad.silenceTicks += 1;
@@ -1528,8 +1533,20 @@ function createSession(root, parentElement, cfg, setStateValue) {
       vad.speechStartSample = 0;
       return;
     }
+    // Speculative turn-end: once silence passes 500ms the turn is very
+    // likely over (the cutoff is 1000ms). Start transcription NOW — the
+    // trailing silence is trimmed from the clip either way, so the audio
+    // content cannot change anymore — and the ASR cost hides entirely
+    // behind the remaining silence window instead of adding to it.
+    if (silenceMs >= 500 && !vad.specStarted && vad.speechTicks * TICK_MS >= 350) {
+      vad.specStarted = true;
+      vad.specSeg = pcmTotal;  // segment marker: speech end sample at spec time
+      try {
+        speculativelyTranscribe();
+      } catch (err) { /* ignore */ }
+    }
     const durS = (pcmTotal - vad.speechStartSample) / audioCtx.sampleRate;
-    if ((silenceMs >= 1500 && speechMs >= 350) || durS >= 30) {
+    if ((silenceMs >= 1000 && speechMs >= 350) || durS >= 30) {
       // Same gate at emission: don't upload noise clips to the ASR.
       if (voicedFrac >= 0.15) {
         emitUtterance();
@@ -1539,6 +1556,71 @@ function createSession(root, parentElement, cfg, setStateValue) {
         vad.silenceTicks = 0;
         vad.speechStartSample = 0;
       }
+    }
+  }
+
+  // Merge the pcm chunks covering [startSample, endSample) into one
+  // Float32Array. Shared by emitUtterance and the speculative snapshot.
+  function mergePcmRange(startSample, endSample) {
+    let total = 0;
+    const parts = [];
+    for (const c of pcmChunks) {
+      const cs = c.start;
+      const ce = c.start + c.data.length;
+      if (ce <= startSample || cs >= endSample) continue;
+      const a = Math.max(0, startSample - cs);
+      const b = Math.min(c.data.length, endSample - cs);
+      if (b > a) {
+        parts.push(c.data.subarray(a, b));
+        total += b - a;
+      }
+    }
+    if (!total) return null;
+    const merged = new Float32Array(total);
+    let off = 0;
+    for (const p of parts) {
+      merged.set(p, off);
+      off += p.length;
+    }
+    return merged;
+  }
+
+  // Speculative turn-end transcription. Fires once per segment when silence
+  // crosses 500ms (the cutoff is 1000ms): the speech content cannot change
+  // anymore because trailing silence is trimmed either way, so starting ASR
+  // now hides its cost behind the remaining silence window. If speech
+  // resumes, the result is discarded (specInvalid) and a fresh clip is used.
+  function speculativelyTranscribe() {
+    if (!audioCtx || !pcmTapOk) return;
+    const silenceSamples = Math.floor((vad.silenceTicks * TICK_MS / 1000) * audioCtx.sampleRate);
+    const endSample = Math.max(
+      vad.speechStartSample + Math.floor(audioCtx.sampleRate * 0.2),
+      pcmTotal - silenceSamples,
+    );
+    const startSample = Math.max(
+      0,
+      Math.min(vad.speechStartSample, endSample - audioCtx.sampleRate * 31),
+    );
+    const merged = mergePcmRange(startSample, endSample);
+    if (!merged || merged.length < audioCtx.sampleRate * 0.35) return;
+    const pcm16 = resampleTo16k(merged, audioCtx.sampleRate);
+    vad.specTs = Date.now();
+    const asr = window.DlvAsr;
+    if (asr && asr.state === "ready") {
+      const f32 = new Float32Array(pcm16.length);
+      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
+      // The promise resolves while the silence window finishes; emit awaits it.
+      vad.specPromise = asr.transcribe(f32);
+      vad.specLocal = true;
+    } else {
+      // Server-ASR path: upload the clip NOW so server transcription runs
+      // during the silence window too. The server caches it by ts and the
+      // final emit references it instead of re-uploading.
+      try {
+        const wav = encodeWavPcm16(pcm16, 16000);
+        setStateValue("spec_utterance", { pcm: bytesToBase64(wav), ts: vad.specTs });
+      } catch (err) { /* ignore */ }
+      vad.specLocal = false;
     }
   }
 
@@ -1568,26 +1650,8 @@ function createSession(root, parentElement, cfg, setStateValue) {
         frame.pitch = null;
       }
     }
-    let total = 0;
-    const parts = [];
-    for (const c of pcmChunks) {
-      const cs = c.start;
-      const ce = c.start + c.data.length;
-      if (ce <= startSample || cs >= endSample) continue;
-      const a = Math.max(0, startSample - cs);
-      const b = Math.min(c.data.length, endSample - cs);
-      if (b > a) {
-        parts.push(c.data.subarray(a, b));
-        total += b - a;
-      }
-    }
-    if (total < audioCtx.sampleRate * 0.35) return;
-    const merged = new Float32Array(total);
-    let off = 0;
-    for (const p of parts) {
-      merged.set(p, off);
-      off += p.length;
-    }
+    const merged = mergePcmRange(startSample, endSample);
+    if (!merged || merged.length < audioCtx.sampleRate * 0.35) return;
     const pcm16 = resampleTo16k(merged, audioCtx.sampleRate);
     let vocal = null;
     try {
@@ -1615,28 +1679,48 @@ function createSession(root, parentElement, cfg, setStateValue) {
     vad.awaitingReply = true;
     vad.awaitingSince = performance.now();
     const asr = window.DlvAsr;
+    const sendLocal = (text) => {
+      if (text === null || text === undefined) {
+        // Local inference failed — fall back to the server clip upload
+        // rather than silently dropping the user's turn.
+        sendServer();
+        return;
+      }
+      setStateValue("utterance", {
+        text: text,
+        ts: tsNow,
+        dur_ms: durMs,
+        vocal: vocal || undefined,
+        local: 1,
+      });
+    };
     if (asr && asr.state === "ready") {
-      const f32 = new Float32Array(pcm16.length);
-      for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
-      asr.transcribe(f32).then((text) => {
-        if (text === null) {
-          // Local inference failed — fall back to the server clip upload
-          // rather than silently dropping the user's turn.
-          sendServer();
-          return;
-        }
-        setStateValue("utterance", {
-          text: text,
-          ts: tsNow,
-          dur_ms: durMs,
-          vocal: vocal || undefined,
-          local: 1,
-        });
+      if (vad.specPromise && vad.specLocal && !vad.specInvalid) {
+        // Speculative transcription of the same content started mid-silence;
+        // it is usually already finished — the ASR latency never surfaces.
+        vad.specPromise.then(sendLocal);
+      } else {
+        const f32 = new Float32Array(pcm16.length);
+        for (let i = 0; i < pcm16.length; i++) f32[i] = pcm16[i] / 32768.0;
+        asr.transcribe(f32).then(sendLocal);
+      }
+    } else if (vad.specTs && !vad.specLocal && !vad.specInvalid) {
+      // The clip already went up mid-silence and server-side ASR is running
+      // or done — reference it instead of uploading the same bytes again.
+      setStateValue("utterance", {
+        spec_ts: vad.specTs,
+        ts: tsNow,
+        dur_ms: durMs,
+        vocal: vocal || undefined,
       });
     } else {
       if (asr && asr.state === "idle") asr.kickoff();
       sendServer();
     }
+    vad.specPromise = null;
+    vad.specTs = 0;
+    vad.specStarted = false;
+    vad.specInvalid = false;
     vad.turnSentAt = performance.now() - trailingSilenceTicks * TICK_MS;
     vad.speechStartSample = 0;
     setStatus(L.call_waiting || "Sent — waiting for reply…");

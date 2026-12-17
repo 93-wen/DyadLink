@@ -55,11 +55,13 @@ from modules.vision_component import mount_vision_observer
 from modules.vision_session import record_result, sync_captures
 from modules.tts_service import TTSError, autoplay_audio_html, synthesize_speech
 from modules.voice_turn import (
+    claim_speculative_asr,
     drop_turn,
     get_turn,
     register_turn,
     run_voice_turn,
     start_background,
+    start_speculative_asr,
 )
 
 
@@ -1054,6 +1056,36 @@ def _handle_call_utterance(
     ``data.call_reply``. A fragment rerun pushes the new data to the
     already-mounted component so it can play the reply.
     """
+    # Speculative clip upload: the browser sends the audio the moment
+    # silence crosses 500ms — before the turn-end cutoff — so server-side
+    # transcription overlaps the remaining silence window. Start ASR on the
+    # voice pool; the final utterance event claims the result by ts.
+    if hasattr(res, "get"):
+        spec = res.get("spec_utterance")
+        if isinstance(spec, dict):
+            spec_ts = spec.get("ts")
+            spec_pcm = spec.get("pcm")
+            spec_key = f"{current_token()}:{spec_ts}"
+            already = spec_ts == st.session_state.get("call_last_spec_ts")
+            if (
+                isinstance(spec_ts, (int, float))
+                and isinstance(spec_pcm, str)
+                and spec_pcm
+                and not already
+                and api_key
+                and live_enabled
+            ):
+                st.session_state["call_last_spec_ts"] = spec_ts
+                try:
+                    spec_audio = base64.b64decode(spec_pcm, validate=True)
+                except (ValueError, TypeError):
+                    spec_audio = b""
+                if spec_audio:
+                    start_speculative_asr(
+                        spec_key,
+                        spec_audio,
+                        lambda: transcribe_audio(spec_audio, api_key),
+                    )
     utterance = res.get("utterance") if hasattr(res, "get") else None
     if not isinstance(utterance, dict):
         return
@@ -1076,15 +1108,29 @@ def _handle_call_utterance(
         local_text = None
 
     audio_bytes = b""
+    spec_entry = None
     if local_text is None:
         pcm_b64 = utterance.get("pcm")
-        if not isinstance(pcm_b64, str) or not pcm_b64:
-            return
-        try:
-            audio_bytes = base64.b64decode(pcm_b64, validate=True)
-        except (ValueError, TypeError):
-            return
-        if not audio_bytes:
+        spec_ref = utterance.get("spec_ts")
+        if isinstance(pcm_b64, str) and pcm_b64:
+            try:
+                audio_bytes = base64.b64decode(pcm_b64, validate=True)
+            except (ValueError, TypeError):
+                return
+            if not audio_bytes:
+                return
+        elif isinstance(spec_ref, (int, float)):
+            # The clip already went up mid-silence; its transcription has
+            # been running during the remaining silence window and is
+            # usually finished — this is where the latency win lands.
+            spec_entry = claim_speculative_asr(f"{current_token()}:{spec_ref}")
+            if spec_entry is None:
+                # Lost speculation (server restart mid-turn): ask gently
+                # rather than fabricating a transcript.
+                st.session_state["call_last_utterance_ts"] = None
+                _reply(tr("call_error"))
+                return
+        else:
             return
 
     def _reply(text: str, audio: bytes | None = None) -> None:
@@ -1103,6 +1149,12 @@ def _handle_call_utterance(
         return
 
     turn_t0 = time.perf_counter()
+    try:
+        from modules.tts_persistent import prewarm
+
+        prewarm()
+    except Exception:
+        pass
     if local_text is not None:
         # On-device transcription: zero ASR cost, zero audio upload. The
         # duration estimate comes from the component's utterance timing.
@@ -1112,15 +1164,25 @@ def _handle_call_utterance(
         asr_ms = 0
     else:
         try:
-            with st.spinner(tr("call_thinking")):
-                transcription = transcribe_audio(audio_bytes, api_key)
+            if spec_entry is not None:
+                # Usually already done — the wait here is typically zero.
+                try:
+                    transcription = spec_entry["future"].result(timeout=20)
+                except Exception:
+                    # Speculative attempt failed: retry synchronously with
+                    # the cached bytes rather than dropping the turn.
+                    transcription = transcribe_audio(spec_entry["audio"], api_key)
+                asr_ms = 0  # overlapped with the silence window
+            else:
+                with st.spinner(tr("call_thinking")):
+                    transcription = transcribe_audio(audio_bytes, api_key)
+                asr_ms = int((time.perf_counter() - turn_t0) * 1000)
         except DeepSeekBudgetExceeded:
             _reply(tr("budget_fallback"))
             return
         except DeepSeekServiceError as error:
             _reply(localize_service_error(str(error)))
             return
-        asr_ms = int((time.perf_counter() - turn_t0) * 1000)
 
     st.session_state["asr_duration_ms"] += transcription.duration_ms
     st.session_state["pending_speech_ms"] = transcription.duration_ms
@@ -1131,8 +1193,11 @@ def _handle_call_utterance(
         # itself eventually never needs to leave the device.
         st.session_state["pending_vocal"] = client_vocal
     else:
+        vocal_source = audio_bytes or (spec_entry or {}).get("audio") or b""
         try:
-            st.session_state["pending_vocal"] = analyze_wav(audio_bytes)
+            st.session_state["pending_vocal"] = analyze_wav(vocal_source) if vocal_source else None
+            if not st.session_state["pending_vocal"]:
+                st.session_state.pop("pending_vocal", None)
         except Exception:
             st.session_state.pop("pending_vocal", None)
 
@@ -1292,6 +1357,12 @@ def _vision_dialog_body() -> None:
     the page.
     """
     voice_only = st.session_state.get("call_kind") == "voice"
+    try:
+        from modules.tts_persistent import prewarm
+
+        prewarm()
+    except Exception:
+        pass
     _drain_observation_notes()
     _drain_informant_reports()
     _drain_voice_turn()

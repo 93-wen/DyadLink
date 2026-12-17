@@ -237,9 +237,35 @@ def run_voice_turn(
         future = start_background(lambda: synthesize(clean))
         with emit_lock:
             futures.append(future)
-            # Callbacks on already-finished futures fire immediately, so a
-            # fast synthesis is still published in order.
-            future.add_done_callback(lambda _f: _emit_ready())
+        # Registered OUTSIDE the lock: add_done_callback on an already
+        # finished future fires the callback inline in this thread, and
+        # _emit_ready needs emit_lock — registering inside would deadlock.
+        # Correctness holds either way because the trailing blocking emit
+        # flushes all futures in order.
+        future.add_done_callback(lambda _f: _emit_ready())
+
+    # First-audio latency is dominated by how much text must exist before
+    # the first synthesis can start. Sentences are the natural unit — but
+    # the very first segment may be cut at a clause ender (，、,；;) once a
+    # minimal phrase exists, because Chinese clause-final prosody survives
+    # the cut and playback gaps between segments are tiny. Later segments
+    # stay sentence-sized for natural intonation.
+    clause_enders = "，、,；;"
+    first_cut_done = False
+    min_clause_chars = 8
+
+    def _submit_first_clause() -> None:
+        nonlocal buf, first_cut_done
+        if first_cut_done or futures:
+            return
+        for pos, ch in enumerate(buf):
+            if ch in clause_enders and pos + 1 >= min_clause_chars:
+                head = buf[: pos + 1]
+                if head.strip():
+                    _submit(head)
+                    buf = buf[pos + 1 :]
+                    first_cut_done = True
+                    return
 
     try:
         for delta in token_stream:
@@ -249,7 +275,9 @@ def run_voice_turn(
             buf += delta
             sentences, buf = pop_sentences(buf)
             for sentence in sentences:
+                first_cut_done = True
                 _submit(sentence)
+            _submit_first_clause()
             with state.lock:
                 state.text = "".join(pieces).strip()
         if buf.strip():
@@ -271,3 +299,47 @@ def run_voice_turn(
         with state.lock:
             state.error = error
             state.done = True
+
+
+# ---------------------------------------------------------------------------
+# Speculative ASR cache
+#
+# The browser uploads the utterance clip the moment silence crosses 500ms —
+# well before the 1000ms turn-end cutoff — because trailing silence is
+# trimmed from the clip either way and the content cannot change anymore.
+# Transcription therefore runs during the remaining silence window instead
+# of after it, hiding most of the server-ASR latency. Entries expire fast;
+# a speculative clip whose speech resumes simply never gets claimed.
+# ---------------------------------------------------------------------------
+
+_SPEC_LOCK = threading.Lock()
+_SPEC_CACHE: "dict[str, dict]" = {}
+_SPEC_TTL_SECONDS = 60.0
+
+
+def start_speculative_asr(key: str, audio_bytes: bytes, transcribe) -> None:
+    """Begin transcribing a speculative clip on the voice pool.
+
+    ``transcribe`` is a zero-arg callable performing the ASR (closure over
+    the api key); its Future is stored alongside the raw bytes so a failed
+    speculation can be retried synchronously when claimed.
+    """
+    future = start_background(transcribe)
+    now = time.time()
+    with _SPEC_LOCK:
+        # Prune expired entries on insert — the cache stays tiny.
+        for stale in [k for k, v in _SPEC_CACHE.items() if now - v["at"] > _SPEC_TTL_SECONDS]:
+            _SPEC_CACHE.pop(stale, None)
+        _SPEC_CACHE[key] = {"future": future, "audio": audio_bytes, "at": now}
+
+
+def claim_speculative_asr(key: str) -> "dict | None":
+    """Pop a speculative entry (one-shot) for the final utterance."""
+    with _SPEC_LOCK:
+        return _SPEC_CACHE.pop(key, None)
+
+
+def drop_speculative_asr(key: str) -> None:
+    with _SPEC_LOCK:
+        _SPEC_CACHE.pop(key, None)
+

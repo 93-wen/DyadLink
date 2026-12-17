@@ -21,6 +21,17 @@ def synthesize_speech(text: str, voice: str, rate: str | None = None) -> bytes:
     if len(text) > 1000:
         raise TTSError("text_too_long")
 
+    # Fast path: the persistent shared connection skips the per-synthesis
+    # websocket handshake (~1-2s measured) that otherwise lands directly in
+    # the reply latency of every first sentence. Any failure falls through
+    # to the stock per-connection client — this is purely an optimisation.
+    try:
+        from modules.tts_persistent import synthesize_persistent
+
+        return synthesize_persistent(text, voice, rate or "+0%")
+    except Exception:
+        pass
+
     try:
         import edge_tts
     except ImportError:
