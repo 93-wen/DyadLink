@@ -254,7 +254,7 @@ def _format_report_text(report: dict[str, object]) -> str:
     lines += [
         "",
         f"## {tr('informant_report_recommendation')}",
-        str(report.get("recommendation_for_clinician", "")),
+        str(report.get("family_note", "")),
     ]
     return "\n".join(lines)
 
@@ -391,7 +391,7 @@ def _render_informant_report() -> None:
             st.markdown(f"**{tr(_domain_label_key(observation.get('domain')))}**")
             st.text(observation.get("observation", ""))
 
-        recommendation = report.get("recommendation_for_clinician", "")
+        recommendation = report.get("family_note", "")
         if recommendation:
             st.markdown(f"**{tr('informant_report_recommendation')}**")
             st.text(recommendation)
@@ -661,7 +661,7 @@ def _render_trends() -> None:
         yaxis=dict(title=None),
         xaxis=dict(title=None, tickangle=-30, tickfont=dict(size=10)),
     )
-    st.plotly_chart(fig, width="stretch")
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
 
 def sensor_context_text() -> str:
@@ -719,18 +719,6 @@ def sensor_context_text() -> str:
             f"last {min(len(textual), 12)} utterances): " + ", ".join(parts)
         )
 
-    token = current_token()
-    if token:
-        flagged = [
-            (feature, info["z"], info["level"])
-            for feature, info in baseline.evaluate(token).items()
-            if info.get("level") in _LEVEL_STYLES and info.get("z") is not None
-        ]
-        if flagged:
-            lines.append(
-                "Personal-baseline deviations (z vs own history): "
-                + ", ".join(f"{f} z={z:+.1f} ({lvl})" for f, z, lvl in flagged)
-            )
     return "\n".join(lines)
 
 
@@ -764,13 +752,30 @@ def _render_baseline() -> None:
         )
     n = int(max((info.get("n") or 0 for info in results.values()), default=0))
     st.caption(tr("baseline_samples", n=n))
-    st.caption(tr("baseline_caption"))
+    span_max = float(
+        max((info.get("span") or 0 for info in results.values()), default=0)
+    )
+    if n < baseline.MIN_SAMPLES or span_max < baseline.MIN_SPAN_SECONDS:
+        st.caption(tr("baseline_too_few"))
+    else:
+        st.caption(tr("baseline_caption"))
 
 
 def render_observation_panel() -> None:
     with st.container(border=True):
         st.markdown(f"### {tr('observation_title')}")
         _render_informant_report()
+        has_speech = any(
+            message.get("role") == "user"
+            and (
+                isinstance(message.get("speech_cpm"), (int, float))
+                or isinstance(message.get("pause_metrics"), dict)
+            )
+            for message in st.session_state.get("chat_messages", [])
+        )
+        has_vision = bool(st.session_state.get("vision_captures") or [])
+        if not has_speech and not has_vision:
+            st.caption(tr("observation_text_only"))
         _render_speech_metrics()
         _render_vision_metrics()
         _render_linguistic_metrics()

@@ -1281,19 +1281,27 @@ def main() -> None:
             with st.popover(
                 ":material/add:", key=f"plus_popover_{popover_epoch}", width="content"
             ):
+                sensor_ok = st.session_state.get("sensor_consent", True)
+                if not sensor_ok:
+                    st.caption(tr("call_needs_sensor_consent"))
                 call_cols = st.columns(2, gap="small")
                 with call_cols[0]:
                     voice_clicked = st.button(
                         tr("voice_call_button"),
                         key="voice_call_button",
-                        disabled=not live_enabled,
-                        help=None if live_enabled else tr("call_needs_key"),
+                        disabled=(not live_enabled) or not sensor_ok,
+                        help=(
+                            tr("call_needs_key") if not live_enabled
+                            else (None if sensor_ok else tr("call_needs_sensor_consent"))
+                        ),
                         width="stretch",
                     )
                 with call_cols[1]:
                     video_clicked = st.button(
                         tr("video_call_button"),
                         key="video_call_button",
+                        disabled=not sensor_ok,
+                        help=None if sensor_ok else tr("call_needs_sensor_consent"),
                         width="stretch",
                     )
     voice_clicked = voice_clicked or hero_voice

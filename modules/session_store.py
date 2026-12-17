@@ -120,7 +120,8 @@ def append_feature_sample(token: str, sample: dict) -> None:
     }
     if not clean:
         return
-    clean["ts"] = time.time()
+    if not isinstance(clean.get("ts"), (int, float)):
+        clean["ts"] = time.time()
     with _LOCK:
         store = _load()
         record = store.setdefault(token, {})

@@ -99,7 +99,9 @@ def test_missing_key_uses_local_demo_and_fresh_session_requires_consent() -> Non
 
 
 def test_research_page_defaults_to_plain_language_and_folded_details() -> None:
-    hidden_terms = ("C-index", "ΔC", "95% CI", "IPCW", "Cox", "elastic net")
+    # Audit requirement: the page shows raw C-index values, never 0-100
+    # "scores". Deep-methodology jargon stays inside the folded details.
+    hidden_terms = ("ΔC", "95% CI", "IPCW", "Cox", "elastic net")
     user_keys = (
         "title",
         "slogan",
@@ -115,6 +117,9 @@ def test_research_page_defaults_to_plain_language_and_folded_details() -> None:
     for copy in _USER_COPY.values():
         visible_copy = " ".join(copy[key] for key in user_keys)
         assert not any(term in visible_copy for term in hidden_terms)
+        assert "0.680" in visible_copy and "0.758" in visible_copy
+        assert "约 68" not in visible_copy and "約 68" not in visible_copy
+        assert "about 68" not in visible_copy
 
     with patch("modules.deepseek_service.get_api_key", return_value=None):
         app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
@@ -125,7 +130,7 @@ def test_research_page_defaults_to_plain_language_and_folded_details() -> None:
 
     assert [progress.value for progress in app.progress] == [68, 73, 76]
     academic_panel = next(
-        expander for expander in app.expander if "研究依據" in expander.label
+        expander for expander in app.expander if "研究細節" in expander.label
     )
     assert academic_panel.proto.expanded is False
     assert not app.exception

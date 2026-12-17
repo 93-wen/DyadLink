@@ -80,6 +80,13 @@ def render_required_consent() -> None:
             f"[DeepSeek {tr('privacy_link')}](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-privacy-policy.html)"
             f" · [{tr('microsoft_policy')}](https://privacy.microsoft.com/privacystatement)"
         )
+        text_consent = st.checkbox(
+            tr("consent_check_text"), key="consent_check_text", value=True
+        )
+        sensor_consent = st.checkbox(
+            tr("consent_check_sensor"), key="consent_check_sensor", value=True
+        )
+        st.session_state["sensor_consent"] = bool(sensor_consent)
         agree_column, decline_column = st.columns(2, gap="medium")
         with agree_column:
             agree = st.button(
@@ -87,6 +94,8 @@ def render_required_consent() -> None:
                 type="primary",
                 key="accept_external_processing",
                 width="stretch",
+                disabled=not text_consent,
+                help=None if text_consent else tr("consent_check_text_required"),
             )
         with decline_column:
             decline = st.button(

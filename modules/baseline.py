@@ -17,7 +17,13 @@ from typing import Any
 from . import session_store
 
 ALPHA = 0.3
-MIN_SAMPLES = 4
+MIN_SAMPLES = 8
+# Cross-session requirement: z-scores only become meaningful once the
+# samples span separate sittings. Within one burst of conversation the
+# variance estimate is noise — a handful of short utterances must never
+# produce a "notable deviation" flag. Two hours of spread is the minimum
+# evidence that the samples are not one continuous sitting.
+MIN_SPAN_SECONDS = 2 * 3600
 Z_ATTENTION = 1.5
 Z_NOTABLE = 2.0
 
@@ -78,7 +84,9 @@ def _ewma_stats(samples: list[dict]) -> dict[str, dict[str, float]]:
     """Per-feature EWMA stats across ``samples`` (chronological)."""
     online: dict[str, dict[str, float]] = {}
     counts: dict[str, int] = {}
+    spans: dict[str, list[float]] = {}
     for sample in samples:
+        ts = sample.get("ts")
         for key, value in sample.items():
             if key == "ts" or not isinstance(value, (int, float)):
                 continue
@@ -89,11 +97,18 @@ def _ewma_stats(samples: list[dict]) -> dict[str, dict[str, float]]:
                 state["mean"] += ALPHA * delta
                 state["var"] = ALPHA * delta * delta + (1.0 - ALPHA) * state["var"]
             counts[key] = n + 1
+            if isinstance(ts, (int, float)):
+                spans.setdefault(key, []).append(float(ts))
     return {
         key: {
             "n": float(counts[key]),
             "mean": state["mean"],
             "sd": math.sqrt(max(state["var"], 0.0)),
+            "span": (
+                max(spans.get(key, [0])) - min(spans.get(key, [0]))
+                if spans.get(key)
+                else 0.0
+            ),
         }
         for key, state in online.items()
     }
@@ -119,6 +134,8 @@ def latest_sample(token: str) -> dict[str, float]:
 def zscore(feature: str, value: float, stats: dict[str, dict[str, float]]) -> float | None:
     entry = stats.get(feature)
     if not entry or entry.get("n", 0) < MIN_SAMPLES:
+        return None
+    if entry.get("span", 0) < MIN_SPAN_SECONDS:
         return None
     mean = float(entry.get("mean") or 0.0)
     sd = float(entry.get("sd") or 0.0)
@@ -163,5 +180,6 @@ def evaluate(token: str) -> dict[str, dict[str, Any]]:
             "level": deviation_level(z),
             "n": stats.get(feature, {}).get("n", 0),
             "mean": stats.get(feature, {}).get("mean"),
+            "span": stats.get(feature, {}).get("span", 0),
         }
     return result

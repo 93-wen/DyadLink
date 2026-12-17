@@ -67,15 +67,55 @@ def main() -> None:
                     unsafe_allow_html=True,
                 )
 
+    st.caption(tr("history_storage_note"))
+
+    if entries:
+        lines = []
+        for date_label, day_entries in _group_by_date(entries):
+            lines.append(f"## {date_label}")
+            for entry in day_entries:
+                ts = entry.get("ts")
+                time_label = (
+                    datetime.fromtimestamp(ts).strftime("%H:%M")
+                    if isinstance(ts, (int, float)) and ts > 0
+                    else ""
+                )
+                role_label = tr(
+                    "history_you" if entry["role"] == "user" else "history_assistant"
+                )
+                prefix = f"[{time_label}] " if time_label else ""
+                lines.append(f"{prefix}{role_label}: {entry['content']}")
+            lines.append("")
+        st.download_button(
+            tr("history_export"),
+            data=chr(10).join(lines),
+            file_name="dyadlink_history.txt",
+            mime="text/plain",
+            key="history_export_button",
+        )
+
     st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
-    if st.button(
-        tr("history_clear"),
-        key="history_clear_button",
-        disabled=not entries,
-    ):
-        clear_browser_history()
-        st.session_state["history_notice"] = tr("history_cleared")
-        st.rerun()
+    if not st.session_state.get("history_confirm_clear"):
+        if st.button(
+            tr("history_clear"),
+            key="history_clear_button",
+            disabled=not entries,
+        ):
+            st.session_state["history_confirm_clear"] = True
+            st.rerun()
+    else:
+        st.warning(tr("history_clear_confirm"))
+        confirm_col, cancel_col = st.columns(2)
+        with confirm_col:
+            if st.button(tr("history_clear_yes"), key="history_clear_yes", type="primary"):
+                clear_browser_history()
+                st.session_state.pop("history_confirm_clear", None)
+                st.session_state["history_notice"] = tr("history_cleared")
+                st.rerun()
+        with cancel_col:
+            if st.button(tr("history_clear_no"), key="history_clear_no"):
+                st.session_state.pop("history_confirm_clear", None)
+                st.rerun()
     notice = st.session_state.pop("history_notice", None)
     if notice:
         st.success(notice)

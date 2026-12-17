@@ -9,9 +9,22 @@ def store(tmp_path, monkeypatch):
     return tmp_path / "store.json"
 
 
-def _feed(token: str, feature: str, values: list[float]) -> None:
-    for value in values:
-        baseline.record_sample(token, {feature: value})
+def _feed(token: str, feature: str, values: list[float], spread: bool = True) -> None:
+    """Feed samples; ``spread`` spaces them across separate sittings so the
+    cross-session span requirement is met."""
+    import time as _time
+
+    now = _time.time()
+    step = (
+        baseline.MIN_SPAN_SECONDS / max(len(values) - 1, 1) + 60.0
+        if spread
+        else 0.0
+    )
+    for index, value in enumerate(values):
+        sample = {feature: value}
+        if spread:
+            sample["ts"] = now - step * (len(values) - 1 - index)
+        baseline.record_sample(token, sample)
 
 
 def test_evaluate_empty_for_new_token(store) -> None:
@@ -50,7 +63,14 @@ def test_attention_band_between_thresholds(store) -> None:
     z = baseline.zscore(
         "f0_sd_st",
         mean + 1.7 * max(sd, 0.5),
-        {"f0_sd_st": {"n": 5.0, "mean": mean, "sd": max(sd, 0.5)}},
+        {
+            "f0_sd_st": {
+                "n": float(baseline.MIN_SAMPLES),
+                "mean": mean,
+                "sd": max(sd, 0.5),
+                "span": float(baseline.MIN_SPAN_SECONDS),
+            }
+        },
     )
     assert z is not None
     assert baseline.deviation_level(z) == "attention"
@@ -85,3 +105,19 @@ def test_feature_labels_resolve_in_all_languages() -> None:
     for feature, label_key in baseline.FEATURE_LABELS.items():
         for lang, strings in _TEXT.items():
             assert label_key in strings, f"{label_key} ({feature}) missing in {lang}"
+
+
+def test_same_session_burst_never_flags() -> None:
+    """The audit-driven guarantee: eight samples inside one sitting are
+    still too few in the statistical sense — no z, no alert tone."""
+    _feed("tok-burst", "pronoun_ratio", [0.2] * (baseline.MIN_SAMPLES + 1), spread=False)
+    info = baseline.evaluate("tok-burst")["pronoun_ratio"]
+    assert info["z"] is None
+    assert info["level"] == "none"
+
+
+def test_cross_session_span_unlocks_z() -> None:
+    _feed("tok-span", "pronoun_ratio", [0.2] * baseline.MIN_SAMPLES)
+    baseline.record_sample("tok-span", {"pronoun_ratio": 0.9})
+    info = baseline.evaluate("tok-span")["pronoun_ratio"]
+    assert info["z"] is not None

@@ -19,17 +19,17 @@ _USER_COPY = {
             "研究團隊先看常見健康資料，再看看「有沒有取得熟悉者填寫的問卷」，"
             "最後再加入問卷分數。三種資料組合的研究表現依序提高。"
         ),
-        "scale": "簡化成 0 到 100 分，方便看出三種資料組合的差異。",
-        "step_base": "常見資料｜約 68 分",
-        "step_availability": "問卷資料是否齊全｜約 73 分",
-        "step_ecog": "再加入問卷分數｜約 76 分",
-        "caveat": "分數只用來比較三種資料組合的研究表現。",
+        "scale": "C-index 是研究用來衡量「分辨能力」的指標，0.5 等於隨機猜測，1.0 是完美分辨。以下是三種資料組合的原始數值（長條僅方便比較）。",
+        "step_base": "常見健康資料｜C-index 0.680",
+        "step_availability": "有無熟悉者問卷｜C-index 0.733",
+        "step_ecog": "再加入問卷分數｜C-index 0.758",
+        "caveat": "這些是群體研究結果，不是任何個人的分數，也不能用來判斷個人狀況。",
         "analogy_title": "多一份觀察，像多一個生活視角",
         "analogy": (
             "就像本人分享日常，再由熟悉你的人補上一份問卷，研究團隊便多一個角度。"
             "這項研究比較的是問卷資料是否取得。"
         ),
-        "academic_toggle": "給評審／研究者看｜研究依據（點擊展開）",
+        "academic_toggle": "研究細節與出處（點擊展開）",
         "academic_heading": "研究依據",
         "academic_values": (
             "**M2：0.680 → 加入配對資料可得性：0.733 → M3：0.758**\n\n"
@@ -50,17 +50,17 @@ _USER_COPY = {
             "研究团队先看常见健康资料，再看看“是否取得熟悉者填写的问卷”，"
             "最后再加入问卷分数。三种资料组合的研究表现依次提高。"
         ),
-        "scale": "简化成 0 到 100 分，方便看出三种资料组合的差异。",
-        "step_base": "常见资料｜约 68 分",
-        "step_availability": "问卷资料是否齐全｜约 73 分",
-        "step_ecog": "再加入问卷分数｜约 76 分",
-        "caveat": "分数只用来比较三种资料组合的研究表现。",
+        "scale": "C-index 是研究用来衡量「分辨能力」的指标，0.5 等于随机猜测，1.0 是完美分辨。以下是三种资料组合的原始数值（长条仅方便比较）。",
+        "step_base": "常见健康资料｜C-index 0.680",
+        "step_availability": "有无熟悉者问卷｜C-index 0.733",
+        "step_ecog": "再加入问卷分数｜C-index 0.758",
+        "caveat": "这些是群体研究结果，不是任何个人的分数，也不能用来判断个人状况。",
         "analogy_title": "多一份观察，像多一个生活视角",
         "analogy": (
             "就像本人分享日常，再由熟悉你的人补上一份问卷，研究团队便多一个角度。"
             "这项研究比较的是问卷资料是否取得。"
         ),
-        "academic_toggle": "给评委／研究者看｜研究依据（点击展开）",
+        "academic_toggle": "研究细节与出处（点击展开）",
         "academic_heading": "研究依据",
         "academic_values": (
             "**M2：0.680 → 加入配对资料可得性：0.733 → M3：0.758**\n\n"
@@ -82,18 +82,18 @@ _USER_COPY = {
             "paired questionnaire from someone familiar was available, and finally added "
             "the questionnaire scores. The group-level model results increased at each step."
         ),
-        "scale": "Shown on a simple 0–100 scale to make the difference between the three data setups easy to see.",
-        "step_base": "Common information · about 68",
-        "step_availability": "Paired questionnaire available · about 73",
-        "step_ecog": "Questionnaire scores added · about 76",
-        "caveat": "The scores only compare the three data setups in the study.",
+        "scale": "C-index measures how well a model distinguishes outcomes: 0.5 is chance, 1.0 is perfect. Below are the raw values for the three data setups (bars only aid comparison).",
+        "step_base": "Common health information · C-index 0.680",
+        "step_availability": "Paired questionnaire available · C-index 0.733",
+        "step_ecog": "Questionnaire scores added · C-index 0.758",
+        "caveat": "These are group-level research results — not any individual's score, and cannot judge any person.",
         "analogy_title": "Another questionnaire adds another view of daily life",
         "analogy": (
             "Like hearing someone's own account and also having a questionnaire from someone "
             "who knows them, researchers get another perspective. The study compared whether "
             "paired data were available."
         ),
-        "academic_toggle": "For judges and researchers · Study details (expand)",
+        "academic_toggle": "Study details and sources (expand)",
         "academic_heading": "Research basis",
         "academic_values": (
             "**M2: 0.680 → with paired-data availability: 0.733 → M3: 0.758**\n\n"

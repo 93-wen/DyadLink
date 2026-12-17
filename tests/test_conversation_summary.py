@@ -174,7 +174,7 @@ def test_deepseek_informant_summary_returns_structured_report() -> None:
         '{"report_date":"2026-01-01","overall_impression":"User reported forgetting keys.",'
         '"ecog_observations":[{"domain":"Memory","observation":"Forgot keys yesterday.",'
         '"functional_impact":"Mild"}],"informant_concern_level":"Moderate",'
-        '"recommendation_for_clinician":"Review memory routines."}'
+        '"family_note":"Review memory routines."}'
     )
     request_bodies = []
 
@@ -195,16 +195,16 @@ def test_deepseek_informant_summary_returns_structured_report() -> None:
     assert report["ecog_observations"][0]["domain"] == "Memory"
     assert report["ecog_observations"][0]["functional_impact"] == "mild"
     assert report["informant_concern_level"] == "moderate"
-    assert report["recommendation_for_clinician"] == "Review memory routines."
+    assert report["family_note"] == "Review memory routines."
     assert report["report_date"]
     assert request_bodies[0]["max_tokens"] == 900
-    assert "AI Informant" in request_bodies[0]["messages"][0]["content"]
+    assert "伴知" in request_bodies[0]["messages"][0]["content"]
 
 
 def test_informant_summary_injects_sensor_context_into_closing_message() -> None:
     report_json = (
         '{"overall_impression":"ok","ecog_observations":[],'
-        '"informant_concern_level":"low","recommendation_for_clinician":""}'
+        '"informant_concern_level":"low","family_note":""}'
     )
     request_bodies = []
 
@@ -276,7 +276,7 @@ def test_informant_report_generates_automatically_at_fifth_turn() -> None:
             }
         ],
         "informant_concern_level": "moderate",
-        "recommendation_for_clinician": "Review memory routines.",
+        "family_note": "Review memory routines.",
         "total_tokens": 30,
     }
     with patch("modules.deepseek_service.get_api_key", return_value="test-key"):
