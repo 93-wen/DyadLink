@@ -106,9 +106,9 @@ _VISION_CSS = """
   aspect-ratio: 16 / 10; background: #dfe8f7; border: 1px solid var(--line2);
 }
 @media (min-width: 761px) {
-  .dlv-self-tile { aspect-ratio: auto; height: clamp(120px, calc(100dvh - 600px), 380px); }
+  .dlv-self-tile { aspect-ratio: auto; height: clamp(160px, calc(100dvh - 540px), 470px); }
 }
-.dlv-avatar-tile { flex: 1; aspect-ratio: auto; min-height: 9rem; }
+.dlv-avatar-tile { flex: 1; aspect-ratio: auto; min-height: 11rem; }
 .dlv-avatar-tile {
   background:
     radial-gradient(ellipse at 28% 18%, rgba(6, 182, 212, 0.32) 0, transparent 55%),
@@ -288,7 +288,7 @@ _VISION_CSS = """
   .dlv-meters { grid-template-columns: repeat(4, 1fr); gap: 0.1rem 0.8rem; }
   .dlv-m { grid-template-columns: auto 1fr; }
   .dlv-m em { display: none; }
-  .dlv-self-tile { height: clamp(110px, calc(100dvh - 440px), 380px); }
+  .dlv-self-tile { height: clamp(130px, calc(100dvh - 430px), 470px); }
 }
 
 /* ---- phones: analysis collapses into a bottom drawer ---- */

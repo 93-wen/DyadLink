@@ -226,7 +226,7 @@ div[data-testid="stExpander"] {
   border-radius: 1.2rem;
   box-shadow: var(--shadow-lg);
 }
-div[role="dialog"] { width: min(1120px, 96vw) !important; max-width: none !important; }
+div[role="dialog"] { width: min(1400px, 97vw) !important; max-width: none !important; }
 :focus-visible {
   outline: 2px solid var(--accent) !important;
   outline-offset: 2px !important;
@@ -361,6 +361,7 @@ div[data-testid="stChatInput"] button { border-radius: 0.8rem !important; }
 .st-key-plus_menu button[data-testid="stPopoverButton"] [aria-hidden="true"] { display: none !important; }
 .st-key-plus_menu button[data-testid="stPopoverButton"] {
   width: 3.1rem !important; height: 3.1rem !important; min-height: 3.1rem !important;
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
   border-radius: 50% !important; padding: 0 !important;
   border: 1px solid var(--line-strong) !important;
   background: #ffffff !important;
@@ -374,9 +375,18 @@ div[data-testid="stChatInput"] button { border-radius: 0.8rem !important; }
 }
 .st-key-plus_menu button[data-testid="stPopoverButton"] span[role="img"] {
   font-size: 1.7rem !important; line-height: 1 !important; color: var(--accent);
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  margin: 0 !important; padding: 0 !important;
+}
+.st-key-plus_menu button[data-testid="stPopoverButton"] > div,
+.st-key-plus_menu button[data-testid="stPopoverButton"] p {
+  display: inline-flex !important; align-items: center !important; justify-content: center !important;
+  margin: 0 !important; padding: 0 !important; line-height: 1 !important;
 }
 div[data-testid="stPopoverBody"] {
-  min-width: 15rem;
+  min-width: 19rem;
+  width: 19rem !important;
+  max-width: 19rem !important;
   background: rgba(255, 255, 255, 0.97) !important;
   border: 1px solid var(--line-strong) !important;
   border-radius: 1rem !important;

@@ -1340,7 +1340,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
       return;
     }
     const durS = (pcmTotal - vad.speechStartSample) / audioCtx.sampleRate;
-    if ((silenceMs >= 1000 && speechMs >= 350) || durS >= 15) {
+    if ((silenceMs >= 1500 && speechMs >= 350) || durS >= 30) {
       // Same gate at emission: don't upload noise clips to the ASR.
       if (voicedFrac >= 0.15) {
         emitUtterance();
@@ -1369,7 +1369,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     );
     const startSample = Math.max(
       0,
-      Math.min(vad.speechStartSample, endSample - audioCtx.sampleRate * 16),
+      Math.min(vad.speechStartSample, endSample - audioCtx.sampleRate * 31),
     );
     // The same trailing frames must not count as a within-speech pause.
     for (let k = 0; k < trailingSilenceTicks && k < samples.length; k++) {

@@ -68,7 +68,8 @@ def test_js_style_wav_passes_asr_validation() -> None:
 
 
 def test_utterance_wav_size_stays_under_limit() -> None:
-    # 15 s cap enforced JS-side; even the max clip must fit MAX_AUDIO_BYTES.
-    wav = _make_wav_pcm16(seconds=15.0)
+    # 30 s cap enforced JS-side; even the max clip must fit MAX_AUDIO_BYTES
+    # (8 MiB server-side) with generous headroom.
+    wav = _make_wav_pcm16(seconds=30.0)
     b64 = base64.b64encode(wav).decode("ascii")
-    assert len(b64) < 700_000
+    assert len(b64) < 1_500_000
