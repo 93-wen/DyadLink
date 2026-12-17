@@ -401,7 +401,7 @@ function bytesToBase64(bytes) {
 // DOM node prevents camera/listener resets and duplicate handlers.
 function createSession(root, parentElement, cfg, setStateValue) {
   let L = cfg.strings || {};
-  const modelUrl = cfg.modelUrl || DEFAULT_MODEL_URL;
+  const modelUrl = cfg.modelUrl || visionAssetUrl("face_landmarker.task");
   const callMode = cfg.mode === "call";
   const videoOn = cfg.video !== false; // false = voice-only call
 
@@ -463,13 +463,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     const el = root.querySelector(sel);
     if (el && text) el.textContent = text;
   }
-  const liveChip = root.querySelector(".dlv-livechip");
-  if (liveChip) {
-    const dot = liveChip.querySelector("i");
-    liveChip.textContent = "";
-    if (dot) liveChip.appendChild(dot);
-    liveChip.append(lbl("vlbl_live", "LIVE · ON-DEVICE"));
-  }
+  updateLiveChip();
   const meterLabels = {
     jaw: "vlbl_jaw", blink: "vlbl_blink", smile: "vlbl_smile", brow: "vlbl_brow",
     pitch: "vlbl_pitch", yaw: "vlbl_yaw", roll: "vlbl_roll", gaze: "vlbl_gaze",
@@ -956,6 +950,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
 
   function setRunningUI(on) {
     root.classList.toggle("running", !!on);
+    updateLiveChip();
     if (startBtn) startBtn.hidden = on;
     if (stopBtn) stopBtn.hidden = !on;
     if (durationSel) durationSel.disabled = on;
@@ -1018,12 +1013,23 @@ function createSession(root, parentElement, cfg, setStateValue) {
     avatarTile.classList.toggle("main", !swapped);
   }
 
+  // Vision assets are vendored into the app's static folder: the model
+  // used to come from storage.googleapis.com, which is unreachable or
+  // unstable for exactly the users this app is for, and the CDN copy
+  // added cold-start seconds plus a supply-chain dependency. Local first,
+  // CDN only as a fallback mirror.
+  function visionAssetUrl(name) {
+    const root = new URL("./", document.baseURI || window.location.href);
+    return new URL(`app/static/vision/${name}`, root).href;
+  }
+
   async function importVision() {
+    const candidates = [visionAssetUrl("vision_bundle.mjs"), ...LIB_CDNS];
     let lastErr = null;
-    for (let i = 0; i < LIB_CDNS.length; i++) {
+    for (let i = 0; i < candidates.length; i++) {
       try {
-        lib = await import(LIB_CDNS[i]);
-        return LIB_CDNS[i];
+        lib = await import(candidates[i]);
+        return candidates[i];
       } catch (err) {
         lastErr = err;
       }
@@ -1137,7 +1143,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
       } else if (name === "NotFoundError" || name === "OverconstrainedError") {
         showError(L.error_no_device || "No usable camera or microphone found.");
       } else {
-        showError((L.error_generic || "Observation failed.") + " " + (err && err.message ? err.message : ""));
+        // Elders should never see "Failed to fetch dynamically imported
+        // module" — the friendly copy carries the guidance, the technical
+        // detail stays in the console for anyone debugging.
+        if (err) console.warn("[dlv] observation error detail:", err);
+        showError(L.error_generic || "Observation failed — please try again.");
       }
       setStatus("");
       setAvatarState("idle");
@@ -1336,6 +1346,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     pcmTapOk = false;
     if (pcmTap) {
       try {
+        pcmTap.port.onmessage = null;
         pcmTap.disconnect();
       } catch (err) {
         /* ignore */
@@ -1370,6 +1381,9 @@ function createSession(root, parentElement, cfg, setStateValue) {
       URL.revokeObjectURL(url);
       pcmTap = new AudioWorkletNode(audioCtx, "dlv-pcm-tap");
       pcmTap.port.onmessage = (ev) => {
+        // The worklet can outlive the call: after cleanupMedia() nulls
+        // audioCtx, late frames must be dropped instead of throwing.
+        if (!audioCtx) return;
         const d = ev.data;
         if (!d || !d.length) return;
         pcmChunks.push({ start: pcmTotal, data: d });
@@ -1798,6 +1812,26 @@ function createSession(root, parentElement, cfg, setStateValue) {
       }
     }
     return segments.length || (reply.audio_b64 ? 1 : 0);
+  }
+
+  // The LIVE chip is a privacy promise, not decoration: it must only
+  // glow while capture is actually running. Standby and post-hangup
+  // states show a quiet grey pill instead.
+  function updateLiveChip() {
+    const liveChip = root.querySelector(".dlv-livechip");
+    if (!liveChip) return;
+    let dot = liveChip.querySelector("i");
+    if (!dot) {
+      dot = document.createElement("i");
+    }
+    liveChip.textContent = "";
+    liveChip.appendChild(dot);
+    liveChip.append(
+      running
+        ? lbl("vlbl_live", "LIVE · VIDEO LOCAL")
+        : lbl("vlbl_notlive", "STANDBY")
+    );
+    liveChip.classList.toggle("off", !running);
   }
 
   function applyLabels() {
@@ -2324,6 +2358,14 @@ function createSession(root, parentElement, cfg, setStateValue) {
   window.addEventListener("pagehide", cleanupMedia);
 
   applyLabels();
+  // Preload the vision model in the background while the user reads the
+  // standby screen. This is the difference between a ~9 s first start
+  // (audit measurement) and a sub-second one. Camera/mic stay off —
+  // this is network+compute warmup only, not capture. Failures are
+  // silent here; start() surfaces them properly if the user proceeds.
+  if (videoOn) {
+    ensureLandmarker().catch(() => {});
+  }
   // The avatar bundle + VRM model are ~6 MB: only fetch them once the
   // user explicitly starts a session (or autostart is requested), never
   // just for opening the panel.

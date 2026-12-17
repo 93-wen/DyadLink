@@ -704,6 +704,7 @@ def _render_sense_hero(live_enabled: bool) -> tuple[bool, bool]:
         '</div><div class="sx-hero-viz" role="img" aria-hidden="true"></div></div>',
         unsafe_allow_html=True,
     )
+    sensor_ok = bool(st.session_state.get("sensor_consent", False))
     with st.container(key="hero_actions"):
         video_col, voice_col, _ = st.columns([1, 1, 1.4], gap="small")
         with video_col:
@@ -711,16 +712,25 @@ def _render_sense_hero(live_enabled: bool) -> tuple[bool, bool]:
                 f":material/videocam: {tr('sx_cta_video')}",
                 key="hero_video_cta",
                 type="primary",
+                disabled=not sensor_ok,
+                help=None if sensor_ok else tr("call_needs_sensor_consent"),
                 width="stretch",
             )
         with voice_col:
             voice = st.button(
                 f":material/graphic_eq: {tr('sx_cta_voice')}",
                 key="hero_voice_cta",
-                disabled=not live_enabled,
-                help=None if live_enabled else tr("call_needs_key"),
+                disabled=(not live_enabled) or not sensor_ok,
+                help=(
+                    tr("call_needs_sensor_consent") if not sensor_ok
+                    else (None if live_enabled else tr("call_needs_key"))
+                ),
                 width="stretch",
             )
+        if not sensor_ok:
+            # Tooltips are invisible on touch devices — the reason must be
+            # plain text next to the dead buttons, not hidden behind hover.
+            st.caption(tr("call_needs_sensor_consent"))
     cards = "".join(
         f'<div class="sx-card"><div class="sx-card-img sx-ci{i}"></div>'
         f'<div class="sx-card-body"><div class="sx-card-k">0{i}</div>'
@@ -1488,6 +1498,8 @@ def main() -> None:
                     )
     voice_clicked = voice_clicked or hero_voice
     video_clicked = video_clicked or hero_video
+    if not st.session_state.get("sensor_consent", False):
+        voice_clicked = video_clicked = False
     if voice_clicked or video_clicked:
         # Fresh call session — drop any stale reply/capture flag so an old
         # reply never replays inside the new frame. Bump the popover epoch

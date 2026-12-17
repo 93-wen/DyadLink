@@ -21,7 +21,8 @@ DyadLink_Pitch.pptx
 PRODUCT_PROPOSAL.md
 cover.png
 cover_small.png
-icon.pngharness.pid
+icon.png
+harness.pid
 
 # On-device ASR bundle (~117 MB) — downloaded at runtime by
 # modules/ondevice_asr.py, never committed.

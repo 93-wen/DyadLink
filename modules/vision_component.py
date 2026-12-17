@@ -76,6 +76,8 @@ _VISION_CSS = """
 }
 .dlv-livechip i { width: 0.42rem; height: 0.42rem; border-radius: 50%; background: var(--r); box-shadow: 0 0 8px var(--r); animation: dlv-blink 1.4s ease-in-out infinite; }
 @keyframes dlv-blink { 50% { opacity: 0.25; } }
+.dlv-livechip.off { color: var(--dim); border-color: var(--line); background: transparent; }
+.dlv-livechip.off i { background: var(--dim); box-shadow: none; animation: none; }
 .dlv-timer {
   font-family: var(--mono); font-size: 0.9rem; font-weight: 700; color: var(--ink);
   padding: 0.2rem 0.65rem; border-radius: 0.55rem;
@@ -303,7 +305,7 @@ _VISION_CSS = """
   .dlv-livechip { display: none; }
   .dlv-analysis {
     position: absolute; z-index: 20; left: 0; right: 0; bottom: 0;
-    max-height: 82%; overflow-y: auto; padding-top: 2.6rem;
+    max-height: 68%; overflow-y: auto; padding-top: 2.6rem;
     border-radius: 1.2rem 1.2rem 0 0; border-bottom: none;
     background: rgba(250, 252, 255, 0.98); backdrop-filter: blur(14px);
     box-shadow: 0 -24px 60px rgba(30, 64, 140, 0.28);
@@ -319,7 +321,7 @@ _VISION_CSS = """
     box-shadow: 0 8px 24px rgba(37, 99, 255, 0.28);
     transition: bottom 0.3s;
   }
-  .dlv.drawer-open .dlv-drawer-toggle { bottom: calc(82% - 2.2rem); }
+  .dlv.drawer-open .dlv-drawer-toggle { bottom: calc(68% - 2.2rem); }
   .dlv-drawer-toggle::before { content: "▲"; font-size: 0.55rem; }
   .dlv.drawer-open .dlv-drawer-toggle::before { content: "▼"; }
   .dlv { padding-bottom: 2.8rem; }
@@ -468,6 +470,7 @@ def _component_strings() -> dict[str, str]:
         "vlbl_voice": tr("vlbl_voice"),
         "vlbl_drawer": tr("vlbl_drawer"),
         "vlbl_live": tr("vlbl_live"),
+        "vlbl_notlive": tr("vlbl_notlive"),
         "vp_cloud": tr("vp_cloud"),
         "vp_local": tr("vp_local"),
         "vp_loading": tr("vp_loading"),
