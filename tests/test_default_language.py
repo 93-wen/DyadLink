@@ -22,6 +22,7 @@ def test_fresh_session_is_simplified_chinese() -> None:
         app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=25)
         labels = [button.label for button in app.button]
         assert "同意并进入" in labels
+        next(c for c in app.checkbox if c.key == "consent_check_text").set_value(True).run(timeout=25)
         next(b for b in app.button if b.label == "同意并进入").click().run(
             timeout=25
         )

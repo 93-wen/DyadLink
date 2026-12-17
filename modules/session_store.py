@@ -154,6 +154,48 @@ def save_settings(token: str, settings: dict) -> None:
         _save(store)
 
 
+def save_extra(token: str, key: str, value) -> None:
+    """Persist a small JSON-serializable blob (report, notes) per token."""
+    if not token or not isinstance(key, str) or not key:
+        return
+    try:
+        blob = json.loads(json.dumps(value, ensure_ascii=False))
+    except (TypeError, ValueError):
+        return
+    with _LOCK:
+        store = _load()
+        record = store.setdefault(token, {})
+        extras = record.get("extras")
+        if not isinstance(extras, dict):
+            extras = {}
+        extras[key] = blob
+        record["extras"] = extras
+        _save(store)
+
+
+def get_extra(token: str, key: str):
+    record = get_record(token)
+    extras = record.get("extras")
+    if isinstance(extras, dict):
+        return extras.get(key)
+    return None
+
+
+def clear_observational_data(token: str) -> None:
+    """Wipe messages, captures, feature samples, reports and notes — but
+    keep consent and settings so the visitor can keep using the app."""
+    if not token:
+        return
+    with _LOCK:
+        store = _load()
+        record = store.get(token)
+        if not isinstance(record, dict):
+            return
+        for key in ("messages", "captures", "feature_samples", "extras"):
+            record.pop(key, None)
+        _save(store)
+
+
 def clear_token(token: str) -> None:
     if not token:
         return

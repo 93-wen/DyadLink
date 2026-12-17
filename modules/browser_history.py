@@ -76,6 +76,7 @@ def _serialize_messages() -> list[dict[str, object]]:
             or not isinstance(content, str)
             or not content.strip()
             or ts < cleared_ts
+            or message.get("ui_only")
         ):
             continue
         entry: dict[str, object] = {
@@ -165,9 +166,12 @@ def get_browser_history() -> list[dict[str, object]]:
 
 
 def clear_browser_history() -> None:
-    session_store.save_messages(_token(), [])
+    session_store.clear_observational_data(_token())
     st.session_state[_STATE_KEY] = []
     st.session_state[_CLEARED_KEY] = time.time()
+    for key in ("auto_memory_log", "informant_report", "informant_report_turn",
+                "vision_captures", "vision_last_capture_id"):
+        st.session_state.pop(key, None)
 
 
 def read_consent_state() -> str:

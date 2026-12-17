@@ -1,7 +1,9 @@
 import streamlit as st
 
+from modules import session_store
 from modules.browser_history import (
     clear_all_storage,
+    current_token,
     read_consent_state,
     set_consent_storage,
 )
@@ -47,6 +49,9 @@ def _render_exit_screen() -> None:
         f'<p class="page-copy">{tr("exit_copy")}</p>',
         unsafe_allow_html=True,
     )
+    if st.button(tr("exit_back"), key="exit_back_button"):
+        st.session_state[CONSENT_TERMINATED_KEY] = False
+        st.rerun()
     st.stop()
 
 
@@ -57,6 +62,8 @@ def render_required_consent() -> None:
         return
     if read_consent_state() == "1":
         st.session_state[CONSENT_SESSION_KEY] = True
+        settings = session_store.get_settings(current_token())
+        st.session_state["sensor_consent"] = bool(settings.get("sensor_consent", False))
         return
 
     with st.container(key="consent_panel"):
@@ -76,15 +83,17 @@ def render_required_consent() -> None:
             f"- {tr('consent_point_camera')}\n"
             f"- {tr('consent_point_control')}"
         )
+        with st.expander(tr("consent_dataflow_toggle"), expanded=False):
+            st.markdown(tr("consent_dataflow_table"))
         st.markdown(
             f"[DeepSeek {tr('privacy_link')}](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-privacy-policy.html)"
             f" · [{tr('microsoft_policy')}](https://privacy.microsoft.com/privacystatement)"
         )
         text_consent = st.checkbox(
-            tr("consent_check_text"), key="consent_check_text", value=True
+            tr("consent_check_text"), key="consent_check_text", value=False
         )
         sensor_consent = st.checkbox(
-            tr("consent_check_sensor"), key="consent_check_sensor", value=True
+            tr("consent_check_sensor"), key="consent_check_sensor", value=False
         )
         st.session_state["sensor_consent"] = bool(sensor_consent)
         agree_column, decline_column = st.columns(2, gap="medium")
@@ -106,6 +115,10 @@ def render_required_consent() -> None:
 
     if agree:
         set_consent_storage()
+        token = current_token()
+        settings = session_store.get_settings(token)
+        settings["sensor_consent"] = bool(sensor_consent)
+        session_store.save_settings(token, settings)
         st.session_state[CONSENT_SESSION_KEY] = True
         st.session_state[CONSENT_TERMINATED_KEY] = False
         st.session_state.pop("deepseek_consent", None)
@@ -122,6 +135,20 @@ def render_consent_controls() -> None:
     if not st.session_state.get(CONSENT_SESSION_KEY):
         return
     with st.sidebar:
+        sensor_now = bool(st.session_state.get("sensor_consent", False))
+        sensor_new = st.toggle(
+            tr("sensor_toggle"),
+            value=sensor_now,
+            key="sensor_consent_toggle",
+            help=tr("sensor_toggle_help"),
+        )
+        if sensor_new != sensor_now:
+            st.session_state["sensor_consent"] = sensor_new
+            token = current_token()
+            settings = session_store.get_settings(token)
+            settings["sensor_consent"] = sensor_new
+            session_store.save_settings(token, settings)
+            st.rerun()
         if st.button(
             tr("revoke_exit"),
             key="withdraw_external_processing_consent",

@@ -107,7 +107,7 @@ def test_feature_labels_resolve_in_all_languages() -> None:
             assert label_key in strings, f"{label_key} ({feature}) missing in {lang}"
 
 
-def test_same_session_burst_never_flags() -> None:
+def test_same_session_burst_never_flags(store) -> None:
     """The audit-driven guarantee: eight samples inside one sitting are
     still too few in the statistical sense — no z, no alert tone."""
     _feed("tok-burst", "pronoun_ratio", [0.2] * (baseline.MIN_SAMPLES + 1), spread=False)
@@ -116,7 +116,7 @@ def test_same_session_burst_never_flags() -> None:
     assert info["level"] == "none"
 
 
-def test_cross_session_span_unlocks_z() -> None:
+def test_cross_session_span_unlocks_z(store) -> None:
     _feed("tok-span", "pronoun_ratio", [0.2] * baseline.MIN_SAMPLES)
     baseline.record_sample("tok-span", {"pronoun_ratio": 0.9})
     info = baseline.evaluate("tok-span")["pronoun_ratio"]

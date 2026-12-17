@@ -33,8 +33,9 @@ from modules.i18n import (
     localize_service_error,
     tr,
 )
+from modules import session_store
 from modules.crisis import detects_crisis
-from modules.medical_safety import requires_medical_disclaimer
+from modules.medical_safety import detects_emergency_symptom, requires_medical_disclaimer
 from modules.memory_extractor import (
     extract_memory_from_input,
     extract_memory_with_key,
@@ -80,6 +81,14 @@ def _initialize_state() -> None:
     st.session_state.setdefault("asr_duration_ms", 0)
     st.session_state.setdefault("tts_autoplay_pending", None)
     st.session_state.setdefault("informant_report", None)
+    if st.session_state["informant_report"] is None:
+        saved_report = session_store.get_extra(current_token(), "informant_report")
+        if isinstance(saved_report, dict):
+            st.session_state["informant_report"] = saved_report
+            st.session_state["informant_report_turn"] = saved_report.get("turn")
+    saved_log = session_store.get_extra(current_token(), "memory_log")
+    if isinstance(saved_log, list) and not st.session_state.get("auto_memory_log"):
+        st.session_state["auto_memory_log"] = saved_log
     st.session_state.setdefault("informant_report_turn", 0)
     st.session_state.setdefault("call_reply", None)
     initialize_observation_state()
@@ -154,6 +163,9 @@ def _drain_observation_notes() -> None:
         except queue.Empty:
             return
         st.session_state.setdefault("auto_memory_log", []).append(note)
+        session_store.save_extra(
+            current_token(), "memory_log", st.session_state["auto_memory_log"]
+        )
 
 
 def _record_observation(content: str) -> None:
@@ -163,6 +175,9 @@ def _record_observation(content: str) -> None:
         return
     if isinstance(note, dict) and note.get("summary"):
         st.session_state.setdefault("auto_memory_log", []).append(note)
+        session_store.save_extra(
+            current_token(), "memory_log", st.session_state["auto_memory_log"]
+        )
 
 
 def _attach_text_metrics(content: str) -> None:
@@ -204,6 +219,30 @@ def _append_user_message(
                 "role": "assistant",
                 "content": tr("crisis_response"),
                 "mode": "crisis",
+                "scope_blocked": True,
+                "speech_language": get_speech_language(),
+            }
+        )
+        st.session_state["tts_autoplay_pending"] = (
+            len(st.session_state["chat_messages"]) - 1
+        )
+        return
+
+    if detects_emergency_symptom(clean_content):
+        st.session_state["chat_messages"].append(
+            {
+                "role": "user",
+                "content": clean_content,
+                "scope_blocked": True,
+                "medical_guarded": True,
+            }
+        )
+        st.session_state["user_turns"] += 1
+        st.session_state["chat_messages"].append(
+            {
+                "role": "assistant",
+                "content": tr("medical_emergency_response"),
+                "mode": "medical-guard",
                 "scope_blocked": True,
                 "speech_language": get_speech_language(),
             }
@@ -558,6 +597,9 @@ def _generate_informant_report(
         **report,
     }
     st.session_state["informant_report_turn"] = user_turns
+    session_store.save_extra(
+        current_token(), "informant_report", st.session_state["informant_report"]
+    )
     return True
 
 
@@ -693,7 +735,17 @@ def _render_topic_card(api_key: str | None, live_enabled: bool) -> None:
             type="primary",
             width="content",
         ):
-            _append_user_message(topics[index], api_key, live_enabled)
+            # The companion asks the question — the visitor never "said" it,
+            # so it must not enter the chat as a user message.
+            st.session_state["chat_messages"].append(
+                {
+                    "role": "assistant",
+                    "content": topics[index],
+                    "mode": "topic-prompt",
+                    "ui_only": True,
+                    "speech_language": get_speech_language(),
+                }
+            )
             st.rerun()
 
 
@@ -1270,6 +1322,9 @@ def main() -> None:
             unsafe_allow_html=True,
         )
     with st.container(key="observation_drawer"):
+        if st.button(tr("obs_drawer_close"), key="obs_drawer_close_btn"):
+            st.session_state["obs_drawer_open"] = False
+            st.rerun()
         render_observation_panel()
 
     voice_clicked = video_clicked = False
@@ -1281,7 +1336,7 @@ def main() -> None:
             with st.popover(
                 ":material/add:", key=f"plus_popover_{popover_epoch}", width="content"
             ):
-                sensor_ok = st.session_state.get("sensor_consent", True)
+                sensor_ok = st.session_state.get("sensor_consent", False)
                 if not sensor_ok:
                     st.caption(tr("call_needs_sensor_consent"))
                 call_cols = st.columns(2, gap="small")

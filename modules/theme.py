@@ -431,13 +431,21 @@ button[data-testid="stAudioInputActionButton"]:disabled {
 .st-key-obs_drawer_btn {
   position: fixed; right: 0; top: 40vh; z-index: 1002;
   width: 2.8rem !important; max-width: 2.8rem !important;
+  padding: 0 !important; margin: 0 !important;
   transition: right 0.28s ease;
 }
-.st-key-obs_drawer_btn button {
+.st-key-obs_drawer_btn.st-key-obs_drawer_btn > div,
+.st-key-obs_drawer_btn.st-key-obs_drawer_btn .stButton {
+  width: 100% !important; margin: 0 !important;
+}
+body .st-key-obs_drawer_btn.st-key-obs_drawer_btn button {
   display: flex; align-items: center; justify-content: center;
-  min-height: 9.5rem; width: 2.8rem; padding: 0.9rem 0.3rem;
+  min-height: 9.5rem; width: 100% !important; margin: 0 !important;
+  padding: 0.9rem 0.3rem;
   border: none !important;
   border-radius: 0.9rem 0 0 0.9rem !important;
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
   background: linear-gradient(180deg, #2563ff, #06b6d4) !important;
   color: #fff !important;
   font-family: var(--font-mono);
@@ -445,8 +453,8 @@ button[data-testid="stAudioInputActionButton"]:disabled {
   writing-mode: vertical-rl;
   box-shadow: -8px 6px 28px rgba(37, 99, 255, 0.34);
 }
-.st-key-obs_drawer_btn button * { color: #fff !important; }
-.st-key-obs_drawer_btn button:hover { box-shadow: -10px 8px 34px rgba(37, 99, 255, 0.5); }
+.st-key-obs_drawer_btn.st-key-obs_drawer_btn button * { color: #fff !important; }
+.st-key-obs_drawer_btn.st-key-obs_drawer_btn button:hover { box-shadow: -10px 8px 34px rgba(37, 99, 255, 0.5); }
 .obs-open-marker { display: none; }
 .st-key-observation_drawer {
   position: fixed; top: 0; right: 0; height: 100dvh; width: var(--drawer-w);

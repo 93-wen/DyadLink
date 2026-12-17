@@ -41,6 +41,24 @@ _TREATMENT_PLAN = re.compile(
 )
 
 
+_EMERGENCY_SYMPTOM = re.compile(
+    r"胸悶|胸闷|胸痛|胸口痛|胸口翳|呼吸困難|呼吸困难|透唔到氣|喘不過氣|"
+    r"喘不过气|半身無力|半身无力|一邊身體無力|一邊身體无力|口齒不清|口齿不清|"
+    r"講話突然含糊|突然暈|突然晕|劇烈頭痛|剧烈头痛|意識模糊|意识模糊|"
+    r"跌倒在床|跌倒起不來|跌倒起不来|"
+    r"(?:chest pain|chest tightness|can't breathe|cannot breathe|"
+    r"difficulty breathing|shortness of breath|slurred speech|"
+    r"one.?sided weakness|sudden severe headache|fainted)",
+    re.IGNORECASE,
+)
+
+
+def detects_emergency_symptom(text: str) -> bool:
+    """Potential acute symptoms — never diagnose, always escalate to humans."""
+    normalized = unicodedata.normalize("NFKC", text or "").strip()
+    return bool(_EMERGENCY_SYMPTOM.search(normalized))
+
+
 def requires_medical_disclaimer(text: str) -> bool:
     normalized = unicodedata.normalize("NFKC", text).strip()
     return bool(
