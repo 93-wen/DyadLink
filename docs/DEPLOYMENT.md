@@ -22,12 +22,27 @@
 
 ```bash
 docker build -t dyadlink .
-docker run -p 8501:8501 -e DEEPSEEK_API_KEY=sk-... dyadlink
+docker run -p 8501:8501 \
+  -v dyadlink-data:/data \
+  -e DEEPSEEK_API_KEY=sk-... \
+  -e DYADLINK_STORE_DB=/data/dyadlink_store.sqlite3 \
+  -e DYADLINK_AUTH_DB=/data/dyadlink_auth.sqlite3 \
+  dyadlink
 ```
 
 On Render: New → Blueprint → point at the repo; set `DEEPSEEK_API_KEY` as an
-env var. The service needs a persistent-enough disk only for the temp-dir
-JSON stores — they are rebuildable caches, not databases.
+env var. The blueprint mounts a 1 GB persistent disk at `/var/data` and points
+both SQLite databases there. This keeps account credentials, account-token
+bindings and login-attempt counters durable across deploys/restarts. The
+account and session databases use SQLite WAL mode and are intended for one
+app instance; do not scale this SQLite deployment horizontally across
+instances. Back up the mounted data volume before destructive maintenance.
+
+Streamlit Community Cloud does not provide a durable local volume for this
+app. Account login can still be used there, but records and accounts may be
+lost when its local filesystem is recycled. Use Render with its persistent
+disk or a VM/VPS persistent volume when cross-restart account recovery is
+required.
 
 ### Any VM / VPS
 
@@ -71,6 +86,15 @@ A room full of judges can burn the API key quickly. Defaults already cap:
 
 Tune via env vars (see `.env.example`). When a cap trips, visitors see a
 polite local-fallback notice instead of an error — the demo keeps working.
+
+## Account login protection
+
+Password verification is limited to five failed attempts per account in a
+fixed five-minute window. A successful login clears that account's failure
+counter. Attempt state is stored in the account SQLite database, so the limit
+survives app reruns and restarts when the database is on persistent storage.
+Unknown usernames receive the same generic error and are not added to the
+persistent attempt table.
 
 ## Pre-submission checklist
 

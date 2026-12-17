@@ -46,6 +46,8 @@ _AUTH_PATH = Path(
 )
 _PBKDF2_ITERATIONS = 260_000
 _MIN_PASSWORD_CHARS = 8
+_LOGIN_WINDOW_SECONDS = 5 * 60.0
+_MAX_LOGIN_ATTEMPTS = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -61,6 +63,11 @@ CREATE TABLE IF NOT EXISTS token_bindings (
     token TEXT PRIMARY KEY,
     username_key TEXT NOT NULL,
     bound_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+    username_key TEXT PRIMARY KEY,
+    window_started_at REAL NOT NULL,
+    attempts INTEGER NOT NULL
 );
 """
 
@@ -159,27 +166,74 @@ def create_account(username: str, password: str) -> dict:
     return {"username_key": key, "display_name": display, "primary_token": None}
 
 
+def _register_login_attempt(conn: sqlite3.Connection, username_key: str) -> None:
+    """Count one login attempt inside the caller's transaction.
+
+    The limit is enforced in the account database rather than only in the UI,
+    so direct calls to ``verify_account`` receive the same protection. The
+    fixed window intentionally does not extend while further attempts arrive.
+    """
+    now = time.time()
+    conn.execute(
+        "DELETE FROM login_attempts WHERE window_started_at < ?",
+        (now - _LOGIN_WINDOW_SECONDS,),
+    )
+    row = conn.execute(
+        "SELECT window_started_at, attempts FROM login_attempts"
+        " WHERE username_key = ?",
+        (username_key,),
+    ).fetchone()
+    if row and now - float(row[0]) < _LOGIN_WINDOW_SECONDS:
+        if int(row[1]) >= _MAX_LOGIN_ATTEMPTS:
+            raise AuthError("auth_error_rate_limited")
+        started_at = float(row[0])
+        attempts = int(row[1]) + 1
+    else:
+        started_at = now
+        attempts = 1
+    conn.execute(
+        "INSERT OR REPLACE INTO login_attempts"
+        " (username_key, window_started_at, attempts) VALUES (?, ?, ?)",
+        (username_key, started_at, attempts),
+    )
+
+
 def verify_account(username: str, password: str) -> dict | None:
     key = normalize_username(username)
     if not key or not password:
         return None
     conn = _connect()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT username_key, display_name, password_hash, salt,"
             " iterations, primary_token, created_at FROM users"
             " WHERE username_key = ?",
             (key,),
         ).fetchone()
+        if row:
+            _register_login_attempt(conn, key)
+            expected = bytes.fromhex(row[2])
+            salt = bytes.fromhex(row[3])
+            iterations = int(row[4])
+        else:
+            expected = b"\x00" * 32
+            salt = b"\x00" * 16
+            iterations = _PBKDF2_ITERATIONS
+        actual = _hash_password(password, salt, iterations)
+        if not row or not hmac.compare_digest(actual, expected):
+            conn.commit()
+            return None
+        conn.execute(
+            "DELETE FROM login_attempts WHERE username_key = ?",
+            (key,),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     finally:
         conn.close()
-    if not row:
-        return None
-    expected = bytes.fromhex(row[2])
-    salt = bytes.fromhex(row[3])
-    actual = _hash_password(password, salt, int(row[4]))
-    if not hmac.compare_digest(actual, expected):
-        return None
     return {
         "username_key": row[0],
         "display_name": row[1],
@@ -352,7 +406,7 @@ def render_auth_controls() -> None:
         return
     account = current_account()
     with st.sidebar:
-        st.markdown(f"### {tr('auth_title')}")
+        st.caption(tr("auth_title"))
         if account:
             notice = st.session_state.pop("auth_notice", None)
             if notice:

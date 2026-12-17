@@ -253,7 +253,7 @@ streamlit run app.py
 
 - Streamlit Cloud 直接部署（已配置 `.streamlit/config.toml`）；
 - 亦提供 `Dockerfile` 容器化部署；
-- 默认可写数据放在系统临时目录；正式部署可用 `DYADLINK_STORE_DB` 与 `DYADLINK_AUTH_DB` 指到持久卷（分别为会话记录 SQLite、账号 SQLite 文件）；
+- 默认可写数据放在系统临时目录；Render 部署模板已把 `DYADLINK_STORE_DB` 与 `DYADLINK_AUTH_DB` 指到持久磁盘（分别为会话记录 SQLite、账号 SQLite 文件）；其他部署可按需配置这两个路径；
 - 详细运维笔记见 `docs/DEPLOYMENT.md`，架构细节见 `docs/ARCHITECTURE.md`。
 
 ---

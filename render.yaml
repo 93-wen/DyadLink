@@ -7,6 +7,10 @@ services:
     envVars:
       - key: DEEPSEEK_API_KEY
         sync: false
+      - key: DYADLINK_STORE_DB
+        value: /var/data/dyadlink_store.sqlite3
+      - key: DYADLINK_AUTH_DB
+        value: /var/data/dyadlink_auth.sqlite3
       - key: DEEPSEEK_MODEL
         value: deepseek-flash
       - key: DYADLINK_DAILY_TOKEN_BUDGET
@@ -15,5 +19,5 @@ services:
         value: "5000"
     disk:
       name: dyadlink-data
-      mountPath: /tmp
+      mountPath: /var/data
       sizeGB: 1

@@ -282,3 +282,45 @@ def test_expired_anonymous_records_pruned_but_account_records_retained(stores):
     session_store.get_record("trigger-prune")
     assert session_store.get_record("old-anon") == {}
     assert session_store.get_messages("old-bound")[0]["mid"] == "keep"
+
+
+def test_login_is_limited_after_five_failed_attempts_and_window_expires(
+    stores, monkeypatch
+):
+    auth.create_account("rate-limited", "password123")
+    now = [1_000.0]
+    monkeypatch.setattr(auth.time, "time", lambda: now[0])
+
+    for _ in range(auth._MAX_LOGIN_ATTEMPTS):
+        assert auth.verify_account("rate-limited", "wrong-password") is None
+    with pytest.raises(auth.AuthError) as limited:
+        auth.verify_account("rate-limited", "password123")
+    assert limited.value.code == "auth_error_rate_limited"
+
+    now[0] += auth._LOGIN_WINDOW_SECONDS + 1
+    assert auth.verify_account("rate-limited", "password123") is not None
+
+
+def test_successful_login_resets_failures_and_unknown_names_do_not_accumulate(
+    stores
+):
+    auth.create_account("reset-limit", "password123")
+    for _ in range(auth._MAX_LOGIN_ATTEMPTS - 1):
+        assert auth.verify_account("reset-limit", "wrong-password") is None
+    assert auth.verify_account("reset-limit", "password123") is not None
+    for _ in range(auth._MAX_LOGIN_ATTEMPTS):
+        assert auth.verify_account("reset-limit", "wrong-password") is None
+    with pytest.raises(auth.AuthError) as limited:
+        auth.verify_account("reset-limit", "password123")
+    assert limited.value.code == "auth_error_rate_limited"
+
+    for _ in range(8):
+        assert auth.verify_account("nonexistent-user", "wrong-password") is None
+    conn = sqlite3.connect(str(stores / "auth.sqlite3"))
+    try:
+        count = conn.execute(
+            "SELECT COUNT(*) FROM login_attempts"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 1  # only the real account's active failure window remains

@@ -22,8 +22,8 @@ restore_language_preference()
 render_required_consent()
 render_language_selector()
 render_consent_controls()
-render_auth_controls()
 render_accessibility()
+render_auth_controls()
 
 navigation = st.navigation(
     [
