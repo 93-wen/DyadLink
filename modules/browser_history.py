@@ -160,6 +160,28 @@ def sync_browser_history() -> None:
         st.rerun()
 
 
+def delete_browser_entry(mid: str) -> bool:
+    """Delete one message everywhere: token store, history cache, live chat.
+
+    Returns True when something was actually removed.
+    """
+    token = _token()
+    if not token or not mid:
+        return False
+    stored = session_store.get_messages(token)
+    filtered = [m for m in stored if isinstance(m, dict) and m.get("mid") != mid]
+    if len(filtered) == len(stored):
+        return False
+    session_store.save_messages(token, filtered)
+    st.session_state[_STATE_KEY] = filtered
+    st.session_state["chat_messages"] = [
+        m
+        for m in st.session_state.get("chat_messages", [])
+        if m.get("mid") != mid
+    ]
+    return True
+
+
 def get_browser_history() -> list[dict[str, object]]:
     entries = st.session_state.get(_STATE_KEY)
     return entries if isinstance(entries, list) else []

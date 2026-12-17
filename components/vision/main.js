@@ -919,6 +919,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
     if (running) return;
     showError(null);
     startBtn.disabled = true;
+    initAvatar();
     micOn = true;
     camOn = videoOn;
     spkOn = true;
@@ -2118,7 +2119,9 @@ function createSession(root, parentElement, cfg, setStateValue) {
   window.addEventListener("pagehide", cleanupMedia);
 
   applyLabels();
-  initAvatar();
+  // The avatar bundle + VRM model are ~6 MB: only fetch them once the
+  // user explicitly starts a session (or autostart is requested), never
+  // just for opening the panel.
 
   // ChatGPT-style inline capture: the host page can request an immediate
   // start (e.g. from a camera button) by passing data.autostart.

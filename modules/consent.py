@@ -79,8 +79,6 @@ def render_required_consent() -> None:
             f"- {tr('consent_point_camera')}\n"
             f"- {tr('consent_point_control')}"
         )
-        with st.expander(tr("consent_dataflow_toggle"), expanded=False):
-            st.markdown(tr("consent_dataflow_table"))
         st.markdown(
             f"[DeepSeek {tr('privacy_link')}](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-privacy-policy.html)"
             f" · [{tr('microsoft_policy')}](https://privacy.microsoft.com/privacystatement)"

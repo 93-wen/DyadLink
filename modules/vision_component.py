@@ -368,7 +368,7 @@ _VISION_HTML = f"""
       <div class="dlv-panel-h"><span>COMPANION</span></div>
       <div class="dlv-tile dlv-avatar-tile">
         <div class="dlv-avatar"></div>
-        <div class="dlv-avatar-fallback" hidden><span>伴</span></div>
+        <div class="dlv-avatar-fallback"><span>伴</span></div>
         <div class="dlv-caption"></div>
         <div class="dlv-done" hidden></div>
       </div>

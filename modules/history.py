@@ -7,6 +7,7 @@ import streamlit as st
 
 from modules.browser_history import (
     clear_browser_history,
+    delete_browser_entry,
     get_browser_history,
     sync_browser_history,
 )
@@ -58,14 +59,26 @@ def main() -> None:
                 role_label = tr(
                     "history_you" if entry["role"] == "user" else "history_assistant"
                 )
-                st.markdown(
-                    f'<div class="history-entry history-{entry["role"]}">'
-                    f'<span class="history-meta">{escape(role_label)}'
-                    f'{" · " + escape(time_label) if time_label else ""}</span>'
-                    f'<span class="history-text">{escape(entry["content"])}</span>'
-                    f"</div>",
-                    unsafe_allow_html=True,
-                )
+                text_col, del_col = st.columns([11, 1])
+                with text_col:
+                    st.markdown(
+                        f'<div class="history-entry history-{entry["role"]}">'
+                        f'<span class="history-meta">{escape(role_label)}'
+                        f'{" · " + escape(time_label) if time_label else ""}</span>'
+                        f'<span class="history-text">{escape(entry["content"])}</span>'
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+                mid = entry.get("mid")
+                with del_col:
+                    if mid and st.button(
+                        "✕",
+                        key=f"history_del_{mid}",
+                        help=tr("history_delete_one"),
+                    ):
+                        delete_browser_entry(str(mid))
+                        st.session_state["history_notice"] = tr("history_deleted_one")
+                        st.rerun()
 
     st.caption(tr("history_storage_note"))
 
