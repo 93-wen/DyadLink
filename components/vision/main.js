@@ -304,6 +304,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
     ".dlv-end-lbl",
     ".dlv-cam-off",
     ".dlv-mutebadge",
+    ".dlv-mesh",
+    ".dlv-fps",
+    ".dlv-vstate",
+    ".dlv-pause",
+    ".dlv-drawer-toggle",
   ]) {
     els[sel] = root.querySelector(sel);
   }
@@ -411,8 +416,269 @@ function createSession(root, parentElement, cfg, setStateValue) {
     if (fillEl) fillEl.style.width = `${Math.round(clamp(frac, 0, 1) * 100)}%`;
   }
 
+
+  // ---- live analysis HUD: tracking canvas, feature meters, voice state ----
+  const meshCanvas = els[".dlv-mesh"];
+  const meshCtx = meshCanvas ? meshCanvas.getContext("2d") : null;
+  const fpsEl = els[".dlv-fps"];
+  const vstateEl = els[".dlv-vstate"];
+  const pauseEl = els[".dlv-pause"];
+  const meters = {};
+  root.querySelectorAll(".dlv-m").forEach((m) => {
+    meters[m.dataset.k] = {
+      fill: m.querySelector("i"),
+      val: m.querySelector("b"),
+      centered: m.hasAttribute("data-c"),
+    };
+  });
+  let faceBox = null;
+  let fpsCount = 0;
+  let fpsStamp = performance.now();
+  let hudStamp = 0;
+  let lastVoiceT = 0;
+
+  function setMeter(key, v, text) {
+    const m = meters[key];
+    if (!m || !m.fill) return;
+    if (m.centered) {
+      const f = clamp(v, -1, 1);
+      const pct = Math.abs(f) * 50;
+      m.fill.style.width = `${pct}%`;
+      m.fill.style.left = f >= 0 ? "50%" : `${50 - pct}%`;
+    } else {
+      m.fill.style.width = `${clamp(v, 0, 1) * 100}%`;
+    }
+    if (m.val) m.val.textContent = text;
+  }
+
+  function strokeConns(ctx, lms, conns, X, Y, style, width) {
+    if (!conns) return;
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    for (const c of conns) {
+      const a = lms[c.start];
+      const b = lms[c.end];
+      if (!a || !b) continue;
+      ctx.moveTo(X(a), Y(a));
+      ctx.lineTo(X(b), Y(b));
+    }
+    ctx.stroke();
+  }
+
+  function renderMesh(lms, t, angles) {
+    if (!meshCanvas || !meshCtx) return;
+    const cw = meshCanvas.clientWidth;
+    const ch = meshCanvas.clientHeight;
+    if (!cw || !ch) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (meshCanvas.width !== Math.round(cw * dpr)) {
+      meshCanvas.width = Math.round(cw * dpr);
+      meshCanvas.height = Math.round(ch * dpr);
+    }
+    const ctx = meshCtx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    if (!lms || !lms.length) {
+      faceBox = null;
+      return;
+    }
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const scale = Math.max(cw / vw, ch / vh);
+    const dw = vw * scale;
+    const dh = vh * scale;
+    const ox = (cw - dw) / 2;
+    const oy = (ch - dh) / 2;
+    const X = (p) => cw - (ox + p.x * dw); // camera preview is mirrored
+    const Y = (p) => oy + p.y * dh;
+    const FL = lib && lib.FaceLandmarker ? lib.FaceLandmarker : null;
+
+    if (FL) {
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_TESSELATION, X, Y, "rgba(39,225,255,0.20)", 0.6);
+      const hi = "rgba(42,245,192,0.95)";
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_FACE_OVAL, X, Y, "rgba(39,225,255,0.85)", 1.4);
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_LIPS, X, Y, hi, 1.3);
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_LEFT_EYE, X, Y, hi, 1.3);
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_RIGHT_EYE, X, Y, hi, 1.3);
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_LEFT_EYEBROW, X, Y, "rgba(143,123,255,0.95)", 1.3);
+      strokeConns(ctx, lms, FL.FACE_LANDMARKS_RIGHT_EYEBROW, X, Y, "rgba(143,123,255,0.95)", 1.3);
+    }
+
+    ctx.fillStyle = "rgba(143,243,255,0.75)";
+    for (let i = 0; i < lms.length; i += 3) {
+      const p = lms[i];
+      ctx.fillRect(X(p) - 0.7, Y(p) - 0.7, 1.4, 1.4);
+    }
+
+    let minX = 1e9;
+    let minY = 1e9;
+    let maxX = -1e9;
+    let maxY = -1e9;
+    for (let i = 0; i < lms.length; i += 2) {
+      const x = X(lms[i]);
+      const y = Y(lms[i]);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const padX = (maxX - minX) * 0.12;
+    const padY = (maxY - minY) * 0.14;
+    const target = { x0: minX - padX, y0: minY - padY * 1.4, x1: maxX + padX, y1: maxY + padY };
+    if (!faceBox) {
+      faceBox = target;
+    } else {
+      for (const key of ["x0", "y0", "x1", "y1"]) {
+        faceBox[key] += (target[key] - faceBox[key]) * 0.35;
+      }
+    }
+    const { x0, y0, x1, y1 } = faceBox;
+    const L2 = Math.min(26, (x1 - x0) * 0.2);
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = "#27e1ff";
+    ctx.shadowColor = "rgba(39,225,255,0.9)";
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0 + L2);
+    ctx.lineTo(x0, y0);
+    ctx.lineTo(x0 + L2, y0);
+    ctx.moveTo(x1 - L2, y0);
+    ctx.lineTo(x1, y0);
+    ctx.lineTo(x1, y0 + L2);
+    ctx.moveTo(x0, y1 - L2);
+    ctx.lineTo(x0, y1);
+    ctx.lineTo(x0 + L2, y1);
+    ctx.moveTo(x1 - L2, y1);
+    ctx.lineTo(x1, y1);
+    ctx.lineTo(x1, y1 - L2);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.font = "600 10px ui-monospace, Consolas, monospace";
+    ctx.fillStyle = "#27e1ff";
+    ctx.fillText("FACE 01 · TRACKING", x0, Math.max(11, y0 - 6));
+
+    const pulse = 0.5 + 0.5 * Math.sin(t / 260);
+    const keyPts = [
+      [468, "EYE", -1],
+      [473, "EYE", 1],
+      [1, "NOSE", 1],
+      [61, "", 0],
+      [291, "", 0],
+      [152, "CHIN", 1],
+    ];
+    for (const [idx, tag, side] of keyPts) {
+      const p = lms[idx];
+      if (!p) continue;
+      const px = X(p);
+      const py = Y(p);
+      ctx.beginPath();
+      ctx.arc(px, py, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = "#2af5c0";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(px, py, 5 + pulse * 4, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(42,245,192,${0.65 - pulse * 0.4})`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (tag) {
+        ctx.fillStyle = "rgba(230,240,255,0.9)";
+        ctx.font = "600 9px ui-monospace, Consolas, monospace";
+        ctx.fillText(tag, side >= 0 ? px + 10 : px - 10 - ctx.measureText(tag).width, py + 3);
+      }
+    }
+
+    const nose = lms[1];
+    if (nose && angles && angles.yaw != null) {
+      const nx = X(nose);
+      const ny = Y(nose);
+      const len = (x1 - x0) * 0.5;
+      const vx = nx - clamp(angles.yaw / 40, -1, 1) * len * 0.55;
+      const vy = ny - clamp(angles.pitch / 40, -1, 1) * len * 0.55;
+      ctx.strokeStyle = "#ffb84d";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(nx, ny);
+      ctx.lineTo(vx, vy);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(vx, vy, 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffb84d";
+      ctx.fill();
+    }
+  }
+
+  function updateHud(t, v) {
+    fpsCount += 1;
+    if (t - fpsStamp >= 1000) {
+      if (fpsEl) fpsEl.textContent = `${fpsCount} FPS`;
+      fpsCount = 0;
+      fpsStamp = t;
+    }
+    if (v.rms != null && v.rms > 0.02) lastVoiceT = t;
+    if (t - hudStamp < 90) return;
+    hudStamp = t;
+    const f2 = (x) => (x == null ? "--" : x.toFixed(2));
+    const deg = (x) => (x == null ? "--" : `${x >= 0 ? "+" : ""}${x.toFixed(0)}°`);
+    setMeter("jaw", v.jaw || 0, f2(v.jaw));
+    setMeter("blink", v.blink || 0, f2(v.blink));
+    const smile = v.smileL != null && v.smileR != null ? (v.smileL + v.smileR) / 2 : null;
+    setMeter("smile", smile || 0, f2(smile));
+    setMeter("brow", v.brow || 0, f2(v.brow));
+    setMeter("pitch", (v.pitch || 0) / 35, deg(v.pitch));
+    setMeter("yaw", (v.yaw || 0) / 35, deg(v.yaw));
+    setMeter("roll", (v.roll || 0) / 35, deg(v.roll));
+    const gx = (v.gazeR || 0) - (v.gazeL || 0);
+    const gazeText =
+      v.gazeR == null && v.gazeL == null ? "--" : `${gx >= 0 ? "R " : "L "}${Math.abs(gx).toFixed(2)}`;
+    setMeter("gaze", gx, gazeText);
+    if (vstateEl) {
+      let cls = "dlv-vstate";
+      let label = "LISTENING";
+      if (!micOn) {
+        cls += " mute";
+        label = "MUTED";
+      } else if (vad.inSpeech) {
+        cls += " speak";
+        label = "YOU · SPEAKING";
+      } else if (root.classList.contains("speaking")) {
+        cls += " ai";
+        label = "COMPANION";
+      }
+      vstateEl.className = cls;
+      if (vstateEl.textContent !== label) vstateEl.textContent = label;
+    }
+    if (pauseEl) {
+      const quiet = micOn && !vad.inSpeech && lastVoiceT > 0 ? (t - lastVoiceT) / 1000 : 0;
+      pauseEl.textContent = quiet >= 0.6 ? `PAUSE ${quiet.toFixed(1)}s` : "";
+    }
+  }
+
+  function resetHud() {
+    faceBox = null;
+    if (meshCanvas && meshCtx) {
+      meshCtx.setTransform(1, 0, 0, 1, 0, 0);
+      meshCtx.clearRect(0, 0, meshCanvas.width, meshCanvas.height);
+    }
+    for (const key of Object.keys(meters)) setMeter(key, 0, "--");
+    if (fpsEl) fpsEl.textContent = "-- FPS";
+    fpsCount = 0;
+    lastVoiceT = 0;
+    if (vstateEl) {
+      vstateEl.className = "dlv-vstate";
+      vstateEl.textContent = "IDLE";
+    }
+    if (pauseEl) pauseEl.textContent = "";
+    if (faceEl) faceEl.classList.remove("on");
+    if (selfTile) selfTile.classList.remove("has-face");
+    waveData = new Array(WAVE_LEN).fill(0);
+    drawWave();
+    if (micBtn) micBtn.style.setProperty("--lvl", "0");
+  }
+
   function setFace(found) {
     if (faceEl) faceEl.classList.toggle("on", !!found);
+    if (selfTile) selfTile.classList.toggle("has-face", !!found);
   }
 
   function setCaption(msg) {
@@ -442,7 +708,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
       const x = i * barW + barW * 0.18;
       const bw = barW * 0.64;
       const alpha = 0.35 + v * 0.65;
-      ctx.fillStyle = `rgba(53, 196, 172, ${alpha})`;
+      ctx.fillStyle = `rgba(37, 99, 255, ${alpha})`;
       ctx.beginPath();
       if (rounded) {
         ctx.roundRect(x, mid - bh / 2, bw, bh, barW * 0.3);
@@ -501,14 +767,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
     text(els[".dlv-end-lbl"], on ? "call_hangup" : callMode ? "call_start" : "start", on ? hang : dial);
     if (camOffEl) camOffEl.hidden = !(videoOn && on && !camOn);
     if (muteBadge) muteBadge.hidden = !(on && !micOn);
-    if (selfTile) {
-      selfTile.title = L.call_swap || "";
-      selfTile.setAttribute("aria-label", L.call_swap || "");
-    }
     text(els[".dlv-peer-name"], "call_peer_name", "DyadLink");
   }
 
   function setRunningUI(on) {
+    root.classList.toggle("running", !!on);
     if (startBtn) startBtn.hidden = on;
     if (stopBtn) stopBtn.hidden = !on;
     if (durationSel) durationSel.disabled = on;
@@ -705,6 +968,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
 
     let rms = null;
     let faceFound = false;
+    let landmarks = null;
     if (analyser && audioBuf) {
       analyser.getFloatTimeDomainData(audioBuf);
       let sum = 0;
@@ -731,6 +995,9 @@ function createSession(root, parentElement, cfg, setStateValue) {
       try {
         const res = landmarker.detectForVideo(video, t);
         const faces = res && res.faceBlendshapes;
+        if (res && res.faceLandmarks && res.faceLandmarks.length) {
+          landmarks = res.faceLandmarks[0];
+        }
         if (faces && faces.length) {
           faceFound = true;
           const cats = faces[0].categories || [];
@@ -775,6 +1042,14 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
 
     setFace(faceFound);
+    try {
+      renderMesh(faceFound ? landmarks : null, t, { pitch, yaw, roll });
+      updateHud(t, {
+        rms, jaw, blink, pitch, yaw, roll, smileL, smileR, brow, gazeL, gazeR,
+      });
+    } catch (err) {
+      /* HUD is best-effort; never break detection */
+    }
     pushWave(rms);
     if (timerEl) timerEl.textContent = fmtClock(t - startTs);
     if (micBtn) {
@@ -802,6 +1077,11 @@ function createSession(root, parentElement, cfg, setStateValue) {
 
   function cleanupMedia() {
     running = false;
+    try {
+      resetHud();
+    } catch (err) {
+      /* HUD reset is cosmetic */
+    }
     if (timer) {
       clearInterval(timer);
       timer = null;
@@ -1548,6 +1828,10 @@ function createSession(root, parentElement, cfg, setStateValue) {
     return movingAverage(arr, w);
   }
 
+  const drawerBtn = els[".dlv-drawer-toggle"];
+  if (drawerBtn) {
+    drawerBtn.addEventListener("click", () => root.classList.toggle("drawer-open"));
+  }
   if (startBtn) startBtn.addEventListener("click", start);
   if (stopBtn) stopBtn.addEventListener("click", () => finish());
   if (micBtn) micBtn.addEventListener("click", toggleMic);

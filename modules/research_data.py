@@ -57,7 +57,7 @@ RESULTS = (
     },
 )
 
-COLORS = ("#244B69", "#168A78", "#D59A35")
+COLORS = ("#7C5CFF", "#2563FF", "#06B6D4")
 
 
 def build_c_index_figure() -> go.Figure:
@@ -90,13 +90,13 @@ def build_c_index_figure() -> go.Figure:
         showlegend=False,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        font={"family": "Inter, Segoe UI, sans-serif", "color": "#234158"},
+        font={"family": "Inter, Segoe UI, sans-serif", "color": "#52627E"},
         xaxis={
             "title": {"text": tr("cindex_axis"), "standoff": 12},
             "range": [0, 1],
             "tickvals": [0, 0.2, 0.4, 0.6, 0.8, 1.0],
             "tickformat": ".1f",
-            "gridcolor": "#E9F0F5",
+            "gridcolor": "rgba(37,99,255,0.10)",
             "zeroline": False,
             "fixedrange": True,
         },
@@ -108,7 +108,7 @@ def build_c_index_figure() -> go.Figure:
         },
         hoverlabel={
             "bgcolor": "#FFFFFF",
-            "bordercolor": "#D8E3EB",
+            "bordercolor": "#2563FF",
             "font": {"color": "#18344A", "size": 13},
             "align": "left",
         },
@@ -123,8 +123,8 @@ def build_c_index_figure() -> go.Figure:
         xanchor="right",
         yanchor="bottom",
         align="right",
-        bgcolor="#E8F3F6",
-        bordercolor="#C7DDE5",
+        bgcolor="rgba(37,99,255,0.07)",
+        bordercolor="rgba(37,99,255,0.35)",
         borderpad=6,
         font={"color": "#18344A", "size": 12},
     )

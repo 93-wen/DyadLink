@@ -62,60 +62,6 @@ MOCK_QUESTION_KEYS = (
 SUMMARY_BUTTON_AFTER_TURNS = 4
 INFORMANT_REPORT_INTERVAL = 5
 
-# Two large call buttons sit above the chat input (voice call / video call).
-_BOTTOM_BAR_CSS = """
-<style>
-/* call buttons: brand-green gradient pills */
-.st-key-call_buttons .stButton button {
-  min-height: 3.6rem !important; font-size: 1.15rem !important;
-  border-radius: 1.8rem !important;
-  border: none !important;
-  background: linear-gradient(135deg, #21a588 0%, #168a78 55%, #0e6c5c 100%) !important;
-  color: #ffffff !important;
-  box-shadow: 0 8px 22px rgba(22, 138, 120, 0.30);
-  transition: transform 0.14s ease, box-shadow 0.14s ease !important;
-}
-.st-key-call_buttons .stButton button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 12px 28px rgba(22, 138, 120, 0.38);
-}
-.st-key-call_buttons .stButton button:disabled {
-  background: linear-gradient(135deg, #b9cdc7 0%, #9eb5ae 100%) !important;
-  box-shadow: none;
-}
-.st-key-call_buttons .stButton button * {
-  color: #ffffff !important;
-}
-.st-key-call_buttons [data-testid="stHorizontalBlock"] {
-  flex-direction: row !important; flex-wrap: nowrap !important;
-}
-.st-key-call_buttons [data-testid="stColumn"] {
-  min-width: 0 !important; flex: 1 1 0 !important; width: auto !important;
-}
-
-/* welcome hero: warm illustration band */
-.hero-img {
-  width: 100%;
-  height: 320px;
-  background: url("app/static/welcome.jpg") center 42% / cover no-repeat, #f5efe4;
-  border-radius: 1.5rem;
-  box-shadow: 0 16px 44px rgba(24, 52, 74, 0.16);
-  margin-bottom: 1.2rem;
-}
-
-/* topic card: warm gradient card */
-div[data-testid="stVerticalBlockBorderWrapper"]:has(.st-key-topic_card),
-.st-key-topic_card {
-  border-radius: 1.2rem !important;
-  border: 1px solid rgba(22, 138, 120, 0.20) !important;
-  background: linear-gradient(135deg, #fdf9f0 0%, #eaf6f1 100%) !important;
-  box-shadow: 0 8px 24px rgba(24, 52, 74, 0.08) !important;
-}
-</style>
-"""
-
-
-
 def _initialize_state() -> None:
     st.session_state.setdefault("chat_messages", [])
     st.session_state.setdefault("user_turns", 0)
@@ -556,6 +502,60 @@ def _maybe_greet(api_key: str | None, live_enabled: bool) -> None:
     )
 
 
+def _render_status_chips() -> None:
+    st.markdown(
+        '<div class="sx-status">'
+        f'<span class="sx-chip"><span class="sx-dot"></span><b>{escape(tr("sx_chip_device"))}</b></span>'
+        '<span class="sx-chip"><span class="sx-dot cy"></span>MediaPipe Face Landmarker · <b>478 pts</b></span>'
+        f'<span class="sx-chip"><span class="sx-dot vi"></span>{escape(tr("sx_chip_voice"))}</span>'
+        f'<span class="sx-chip">{escape(tr("sx_chip_numbers"))}</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_sense_hero(live_enabled: bool) -> tuple[bool, bool]:
+    """Empty-state hero. Returns (video_clicked, voice_clicked)."""
+    st.markdown(
+        '<div class="sx-hero"><div>'
+        f'<div class="sx-eyebrow"><span class="sx-dot"></span>{escape(tr("sx_eyebrow"))}</div>'
+        f'<h1 class="sx-hero-title">{tr("sx_title")}</h1>'
+        f'<p class="sx-hero-copy">{escape(tr("sx_copy"))}</p>'
+        '</div><div class="sx-hero-viz" role="img" aria-hidden="true"></div></div>',
+        unsafe_allow_html=True,
+    )
+    with st.container(key="hero_actions"):
+        video_col, voice_col, _ = st.columns([1, 1, 1.4], gap="small")
+        with video_col:
+            video = st.button(
+                f":material/videocam: {tr('sx_cta_video')}",
+                key="hero_video_cta",
+                type="primary",
+                width="stretch",
+            )
+        with voice_col:
+            voice = st.button(
+                f":material/graphic_eq: {tr('sx_cta_voice')}",
+                key="hero_voice_cta",
+                disabled=not live_enabled,
+                help=None if live_enabled else tr("call_needs_key"),
+                width="stretch",
+            )
+    cards = "".join(
+        f'<div class="sx-card"><div class="sx-card-img sx-ci{i}"></div>'
+        f'<div class="sx-card-body"><div class="sx-card-k">0{i}</div>'
+        f'<div class="sx-card-t">{escape(tr(f"sx_c{i}_t"))}</div>'
+        f'<div class="sx-card-d">{escape(tr(f"sx_c{i}_d"))}</div></div></div>'
+        for i in range(1, 6)
+    )
+    st.markdown(
+        f'<div class="sx-section">{escape(tr("sx_how"))}</div>'
+        f'<div class="sx-cards">{cards}</div>',
+        unsafe_allow_html=True,
+    )
+    return video, voice
+
+
 def _render_topic_card(api_key: str | None, live_enabled: bool) -> None:
     """Rotating daily prompt for an empty conversation."""
     if st.session_state["chat_messages"]:
@@ -564,6 +564,10 @@ def _render_topic_card(api_key: str | None, live_enabled: bool) -> None:
     if not isinstance(topics, list) or not topics:
         return
     index = date.today().toordinal() % len(topics)
+    st.markdown(
+        f'<div class="sx-section">{escape(tr("home_title"))}</div>',
+        unsafe_allow_html=True,
+    )
     with st.container(border=True, key="topic_card"):
         st.markdown(f"**{escape(topics[index])}**")
         if st.button(
@@ -895,17 +899,15 @@ def main() -> None:
     live_enabled = bool(api_key and consent)
     _maybe_greet(api_key, live_enabled)
     render_brand(tr("home_brand"))
-    st.markdown(_BOTTOM_BAR_CSS, unsafe_allow_html=True)
-
-    st.markdown(
-        f'<h1 class="page-title">{tr("home_title")}</h1>',
-        unsafe_allow_html=True,
-    )
-    if not st.session_state["chat_messages"]:
+    _render_status_chips()
+    hero_video = hero_voice = False
+    if st.session_state["chat_messages"]:
         st.markdown(
-            '<div class="hero-img" role="img" aria-hidden="true"></div>',
+            f'<h1 class="page-title">{tr("home_title")}</h1>',
             unsafe_allow_html=True,
         )
+    else:
+        hero_video, hero_voice = _render_sense_hero(live_enabled)
     components.html(
         """
         <script>
@@ -933,9 +935,17 @@ def main() -> None:
           if (win.__dyadIntroDone === undefined) {
             win.__dyadIntroDone = true;
             win.__dyadCount = COUNT;
-            win.scrollTo(0, 0);
-            var av = doc.querySelector('[data-testid="stAppViewContainer"]');
-            if (av) av.scrollTop = 0;
+            function toTop() {
+              win.scrollTo(0, 0);
+              ['[data-testid="stAppScrollToBottomContainer"]', '[data-testid="stMain"]', 'section.main', '[data-testid="stAppViewContainer"]'].forEach(function (q) {
+                var el = doc.querySelector(q);
+                if (el) el.scrollTop = 0;
+              });
+            }
+            toTop();
+            if (COUNT === 0) {
+              [200, 600, 1200, 2200].forEach(function (ms) { setTimeout(toTop, ms); });
+            }
             if (COUNT > 0) {
               setTimeout(function () { go(true); }, 900);
               setTimeout(function () { retryGo(5, 400); }, 2000);
@@ -1007,10 +1017,10 @@ def main() -> None:
     with st.container(key="observation_drawer"):
         render_observation_panel()
 
+    voice_clicked = video_clicked = False
     with st.bottom:
-        with st.container(key="call_buttons"):
-            voice_column, video_column = st.columns(2, gap="small")
-            with voice_column:
+        with st.container(key="plus_menu"):
+            with st.popover(":material/add:", key="plus_popover", width="content"):
                 voice_clicked = st.button(
                     tr("voice_call_button"),
                     key="voice_call_button",
@@ -1018,12 +1028,13 @@ def main() -> None:
                     help=None if live_enabled else tr("call_needs_key"),
                     width="stretch",
                 )
-            with video_column:
                 video_clicked = st.button(
                     tr("video_call_button"),
                     key="video_call_button",
                     width="stretch",
                 )
+    voice_clicked = voice_clicked or hero_voice
+    video_clicked = video_clicked or hero_video
     if voice_clicked or video_clicked:
         # Fresh call session — drop any stale reply/capture flag so an old
         # reply never replays inside the new frame.

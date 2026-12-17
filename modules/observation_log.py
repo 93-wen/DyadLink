@@ -297,7 +297,7 @@ def _render_ecog_radar() -> None:
             for i in range(count)
         )
         rings += (
-            f'<polygon points="{pts}" fill="none" stroke="#d7e3ec" '
+            f'<polygon points="{pts}" fill="none" stroke="rgba(37,99,255,0.22)" '
             f'stroke-width="1"/>'
         )
     axes = ""
@@ -308,7 +308,7 @@ def _render_ecog_radar() -> None:
         y = cy - radius * math.cos(angle)
         axes += (
             f'<line x1="{cx}" y1="{cy}" x2="{x:.1f}" y2="{y:.1f}" '
-            f'stroke="#d7e3ec" stroke-width="1"/>'
+            f'stroke="rgba(37,99,255,0.22)" stroke-width="1"/>'
         )
         lx = cx + label_r * math.sin(angle)
         ly = cy - label_r * math.cos(angle)
@@ -345,8 +345,8 @@ def _render_ecog_radar() -> None:
     st.markdown(
         f'<svg viewBox="0 0 260 236" style="max-width:100%;display:block" '
         f'role="img">{rings}{axes}'
-        f'<polygon points="{polygon}" fill="rgba(168,50,50,0.22)" '
-        f'stroke="#8a2d2d" stroke-width="2"/>{dots}{labels}</svg>',
+        f'<polygon points="{polygon}" fill="rgba(37,99,255,0.18)" '
+        f'stroke="#2563ff" stroke-width="2"/>{dots}{labels}</svg>',
         unsafe_allow_html=True,
     )
     st.caption(tr("radar_caption"))
@@ -646,9 +646,15 @@ def _render_trends() -> None:
     xs = [datetime.fromtimestamp(t).strftime("%m-%d %H:%M") for t, _ in points]
     ys = [v for _, v in points]
     fig = go.Figure(
-        go.Scatter(x=xs, y=ys, mode="lines+markers", line=dict(width=2))
+        go.Scatter(
+            x=xs, y=ys, mode="lines+markers",
+            line=dict(width=2.4, color="#2563ff"),
+            marker=dict(size=6, color="#06b6d4"),
+        )
     )
     fig.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
         height=190,
         margin=dict(l=10, r=10, t=12, b=10),
         showlegend=False,

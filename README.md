@@ -1,104 +1,135 @@
-# 伴知 DyadLink
+# DyadLink 伴知 — Hackbridge × neXus AI Hackathon 2027 Submission
 
-![伴知 —— 长者与 AI 伙伴视频通话，透明的观察在后台安静进行](static/welcome.jpg)
+![DyadLink cover](static/welcome.jpg)
 
-**在线体验：[dyadlink.streamlit.app](https://dyadlink.streamlit.app)** —— 免安装、免注册；
-先过知情同意页，然后试试 📷 视频通话。
+> **An AI companion who keeps lonely elders company — and, with their informed
+> consent, turns everyday conversation into structured observation notes that
+> families and clinicians can actually use.**
 
-> 一位会陪老人聊天的 AI 伙伴 —— 在**知情同意**的前提下，把日常对话转化为
-> 家属和医生真正能用的结构化观察笔记。
->
-> 知乎「AI 场景价值」黑客松参赛作品。Hackbridge × neXus 版本的英文 submission
-> 见 [README_NEXUS.md](README_NEXUS.md)。
+**Live demo: [dyadlink.streamlit.app](https://dyadlink.streamlit.app)** ·
+Repo: this repository · Track: Voice & Multimodal (provisional)
 
 ---
 
-## 评委三分钟体验路径
+## For judges: the 3-minute path
 
-1. 打开 **[dyadlink.streamlit.app](https://dyadlink.streamlit.app)** —— 先读一遍
-   大白话知情同意书（这个页面本身就是产品哲学）；
-2. 首页点 **📷 视频通话** —— 3D 伙伴「小伴」接通并**主动问候**，口型同步、
-   可以随时打断她 —— 界面刻意做成熟悉的电话，而不是聊天机器人；
-3. 挂断后点开右侧 **「知情者观察」抽屉** —— ECog 分域观察、与个人基线对比的
-   语音特征趋势、以及一份只描述观察、不下诊断的知情者报告。
+The initial round is a 5-minute pitch — here is the 3-minute hands-on version:
 
-全程云端真实部署，非录屏；66 项自动化测试守护安全链路。
+1. Open **[dyadlink.streamlit.app](https://dyadlink.streamlit.app)** — read the
+   plain-language consent screen (this screen *is* the product philosophy).
+2. On the home page, tap **📷 视频通话 (video call)**. A 3D companion, 小伴,
+   picks up, greets you first, lip-syncs her spoken replies, and can be
+   interrupted mid-sentence — the interface deliberately mirrors a phone call,
+   not a chatbot.
+3. Hang up, then open the **知情者观察 (informant observation) drawer** on the
+   right edge: ECog-domain observations, speech-signal trends vs the user's
+   *own* baseline, and a plain-language informant report.
 
-## 为什么是知乎：补上「科普→行动」缺失的一环
-
-知乎上「父母记性变差正常吗」类问题有一个固定结构：**子女凭印象零碎描述 →
-答主科普 → 以「多陪伴、多观察」收尾**。但「怎么观察」永远没有下文 ——
-读者被建议去做一件没有工具的事。
-
-伴知恰好补上这一层：
-
-- **提问素材升级**：家属使用伴知后，提问从「感觉不对劲」变成携带结构化
-  观察记录（ECog 分域 + 时间线 + 个人基线）的高质量提问 —— 直接提升社区
-  问答的信息质量，答主也能给出更负责任的回答；
-- **行动层补全**：高赞回答末尾的「多观察」第一次有了可执行的工具承接；
-- **闭环**：知乎科普种草 → 伴知承接行动 → 观察记录回流知乎提问，内容社区
-  与工具互补而非竞争。子女在知乎获取信息，老人在伴知被陪伴。
-
-## 研究背书：这不是命题作文
-
-伴知源于团队在 **ADNI**（全球最大阿尔茨海默症公开队列）的发表级研究发现：
-
-- 「**有没有知情者**」这一项对认知衰退预测模型的提升（C-index **+0.052**）
-  约为知情者 ECog 量表分数本身的两倍（**+0.026**）；
-- 而约 **1/4 的长者根本没有知情者** —— 他们不是风险更低，而是对整个
-  评估体系隐形；
-- 论文预印本：*doi:10.21203/rs.3.rs-10884877/v3*。
-
-论文只能指出这个洞。**伴知是对它的工程回答：如果身边没有知情者，
-让一个透明的 AI 来当 —— 前提是长者知情、同意、随时可以退出。**
-
-## 功能现状（真实实现，非 PPT）
-
-| 模块 | 状态 |
-| --- | --- |
-| 日常话题对话（记忆、计划、金钱、用药…）+ 主动问候 + 每日话题卡 | ✅ 可用 |
-| 📞 语音通话 / 📷 视频通话：3D VRM 伙伴「小伴」（口型同步、点头注视）、悬浮自拍画面、静音/镜头/扬声器/挂断、通话计时、实时字幕、随时打断 | ✅ 可用 |
-| 安全护栏：确定性代码/注入拦截 + NVIDIA NIM 语义护栏 + 医疗预过滤 + 危机语言优先触发支持资源（全部故障开放） | ✅ 可用 |
-| 语音声学特征（停顿、音高变异性，NumPy 实现，**不留存原始音频**） | ✅ 可用 |
-| 装置端多模态观察（MediaPipe，镜头画面不出设备，仅约 30 项汇总指标回传） | ✅ 已实现 —— 实验性，待真机验证 |
-| 个人纵向基线（EWMA z 分数，只和自己比，不设群体门槛） | ✅ 可用 |
-| 简体（默认）/ 粤语 / 台湾国语 / English 四语言界面；长者字号与高对比度调节 | ✅ 可用 |
-| API 预算护栏（每分钟限额 / 每日总额，超限自动降级本地回复） | ✅ 可用 |
-
-## 隐私与伦理承诺
-
-- **知情同意优先**：全屏同意书在任何功能之前；撤回即清除数据。
-- **原始音视频不出设备、不留存**：只有文本与汇总数字。
-- **不给被观察者贴标签**：输出仅供授权家属/医生审阅；观察笔记
-  明确拒绝下诊断。
-- 研究数字为已发表队列的群体级固定结果，**不**来自访客本人。
-
-## 快速开始
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-# source .venv/bin/activate     # macOS/Linux
-pip install -r requirements.txt
-cp .env.example .env            # 填入 DEEPSEEK_API_KEY 开启完整模式
-streamlit run app.py
-```
-
-无 API key 时自动进入明确标注的**本地演示模式**：对话、护栏、界面全部可用，
-仅云端转写/生成关闭。配置项见 [.env.example](.env.example)；架构与信任边界见
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，部署笔记见
-[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)。
-
-## 测试
-
-```bash
-pip install -r requirements-dev.txt
-pytest
-```
-
-66 项测试覆盖：范围护栏、医疗预过滤、危机覆盖、模型输出过滤、预算护栏、
-基线统计、多模态负载校验、同意门控、多语言完整性。
+Everything you see is a real cloud deployment, not a recording. 66 automated
+tests guard the safety-critical paths.
 
 ---
 
-*伴知团队 · 知乎 AI 黑客松参赛作品 —— 陪伴在前，观察透明。*
+## Why this project exists: a published research finding
+
+This is not a hackathon-weekend idea in search of a problem. It is the
+engineering answer to a peer-reviewable finding by our team:
+
+- Working with **ADNI** — the largest public Alzheimer's cohort — we modelled
+  cognitive-decline prediction and found something counter-intuitive: **the
+  mere availability of an informant** (someone who can answer "how is she
+  lately?") improved model discrimination **about twice as much as the
+  informant's actual ECog questionnaire scores** (C-index **+0.052 vs +0.026**).
+- And **roughly 1 in 4 participants had no informant at all**. They are not
+  lower-risk — they are invisible to the entire assessment pipeline.
+- Preprint: *doi:10.21203/rs.3.rs-10884877/v3*
+
+The paper could only point at the hole. **DyadLink is an attempt to fill it:
+if no human informant exists, a transparent AI companion can be one — with
+the elder's knowledge and consent, never covertly.**
+
+## What it is
+
+Three layers, deliberately separated:
+
+| Layer | Who it serves | What it does |
+| --- | --- | --- |
+| **Companion** | The elder | Proactive greetings, daily-life topics, voice/video calls with a 3D avatar, barge-in, Cantonese/Mandarin/Taiwan Mandarin/English. Large type, two buttons, zero learning cost. |
+| **Observation** | The data | Speech acoustics (pauses, pitch variability), typed-language features, optional **on-device** camera cues (MediaPipe, ~30 aggregate metrics). Everything is compared against the user's **own longitudinal baseline** (EWMA z-scores) — never population thresholds. |
+| **Informant output** | Family / clinicians | ECog-domain observation entries, trend charts, plain-language informant reports that *describe observations and explicitly refuse to diagnose*. |
+
+## Ethics is the architecture, not a disclaimer
+
+- **Consent-first, always.** Full-screen informed consent before anything
+  runs; withdrawal wipes state. We reject the "stealth cognitive test"
+  design pattern outright — deception destroys exactly the trust elder-care
+  technology depends on.
+- **Raw media never leaves the device.** Camera/mic analysis happens in the
+  browser via MediaPipe; only aggregate numbers reach the server. Raw audio
+  is never stored; video is never stored or uploaded.
+- **No labels shown to the observed person.** Outputs go to authorised human
+  reviewers. Crisis language triggers support resources *before* any
+  observation flow.
+- **Cohort numbers are fixed published results**, never computed live from
+  the visitor — the demo cannot accidentally "diagnose" anyone.
+
+## How it works
+
+```
+┌────────────┐   voice/video    ┌──────────────────────────────┐
+│   Elder    │ ◄──────────────► │  Companion (DeepSeek + TTS)  │
+└────────────┘                  │  3D VRM avatar, lip-synced   │
+                                └───────────┬──────────────────┘
+                                            │ utterances
+                                ┌───────────▼──────────────────┐
+                                │  On-device + server features │
+                                │  acoustics · language · AV   │
+                                └───────────┬──────────────────┘
+                                            │ numbers only
+                                ┌───────────▼──────────────────┐
+                                │  Personal baseline (EWMA)    │
+                                │  + scope/crisis/budget guard │
+                                └───────────┬──────────────────┘
+                                            │ observations, not verdicts
+                                ┌───────────▼──────────────────┐
+                                │  Informant drawer & reports  │
+                                └──────────────────────────────┘
+```
+
+Key engineering points: streaming token replies with barge-in voice loop
+(VAD + WAV upload, DeepSeek ASR), a layered safety stack (deterministic
+scope guard → NVIDIA NIM semantic guard → medical pre-filter → crisis
+override, all fail-open), API budget guards so a public demo cannot drain
+keys, and token-keyed bounded persistence.
+
+## What is proven vs. experimental (honesty section)
+
+- ✅ Daily-use conversation, consent flow, personal-baseline statistics,
+  safety guards, four-language UI — working and test-covered (66 tests).
+- ✅ Video-call avatar pipeline — implemented and demoed live.
+- ⚠️ MediaPipe capture quality on real elder devices, mainland-China CDN
+  reachability — implemented, needs field verification.
+- ❌ Not a diagnostic tool, not a risk predictor — by design, permanently.
+
+## Prior-work disclosure
+
+DyadLink v1 (UI/UX foundation, conversation engine) predates this hackathon;
+v2 — the multimodal capture pipeline, personal-baseline statistics, safety
+stack and deployment hardening — is the competition-period work. We disclose
+this split per the competition's prior-work rules.
+
+---
+
+## 中文摘要
+
+伴知 DyadLink 源于团队在 ADNI 队列的已发表研究发现：「有没有知情者」对认知
+衰退预测的贡献是 ECog 量表分数的两倍（+0.052 vs +0.026），而约四分之一的
+长者根本没有知情者。伴知让 AI 以**知情同意、完全透明**的方式成为那个
+「知情者」：小伴以语音/视频通话陪伴长者日常聊天，装置端多模态观察只产出
+汇总数字，与个人纵向基线比较后生成供家属与医生参考的观察笔记 —— 只描述
+观察，绝不下诊断。线上demo：dyadlink.streamlit.app
+
+---
+
+*Built by the DyadLink team for Hackbridge × neXus AI Hackathon 2027.
+Questions welcome — the demo is live and the code is in this repository.*
