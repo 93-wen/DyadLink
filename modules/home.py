@@ -996,6 +996,39 @@ def _prepare_call_greeting() -> None:
     )
 
 
+_VOCAL_FEATURE_KEYS = {
+    "duration_s": (0.0, 60.0),
+    "voiced_ratio": (0.0, 1.0),
+    "silence_ratio": (0.0, 1.0),
+    "pause_count": (0.0, 1000.0),
+    "pause_per_min": (0.0, 600.0),
+    "mean_pause_s": (0.0, 60.0),
+    "f0_sd_st": (0.0, 24.0),
+}
+
+
+def _valid_client_vocal(value: object) -> dict[str, float] | None:
+    """Accept vocal biomarkers computed on-device — after validation.
+
+    The browser port of ``analyze_wav`` is numerically identical, but the
+    client is still an untrusted input channel: only the expected keys,
+    finite numbers inside physiologically sane ranges, nothing else.
+    """
+    if not isinstance(value, dict) or not value:
+        return None
+    clean: dict[str, float] = {}
+    for key, val in value.items():
+        bounds = _VOCAL_FEATURE_KEYS.get(key)
+        if bounds is None or not isinstance(val, (int, float)) or isinstance(val, bool):
+            continue
+        if val != val or val in (float("inf"), float("-inf")):  # NaN/inf
+            continue
+        if not (bounds[0] <= float(val) <= bounds[1]):
+            continue
+        clean[key] = float(val)
+    return clean or None
+
+
 def _handle_call_utterance(
     res: object,
     api_key: str | None,
@@ -1060,10 +1093,17 @@ def _handle_call_utterance(
 
     st.session_state["asr_duration_ms"] += transcription.duration_ms
     st.session_state["pending_speech_ms"] = transcription.duration_ms
-    try:
-        st.session_state["pending_vocal"] = analyze_wav(audio_bytes)
-    except Exception:
-        st.session_state.pop("pending_vocal", None)
+    client_vocal = _valid_client_vocal(utterance.get("vocal"))
+    if client_vocal:
+        # Computed on-device from the same samples — same numbers, less
+        # server work, and the architectural direction is that the audio
+        # itself eventually never needs to leave the device.
+        st.session_state["pending_vocal"] = client_vocal
+    else:
+        try:
+            st.session_state["pending_vocal"] = analyze_wav(audio_bytes)
+        except Exception:
+            st.session_state.pop("pending_vocal", None)
 
     # Live voice turns generate asynchronously: guards and the user-message
     # bookkeeping run synchronously inside _append_user_message, then the

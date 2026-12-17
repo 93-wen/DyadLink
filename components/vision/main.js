@@ -207,6 +207,137 @@ function pearson(a, b) {
   return num / Math.sqrt(da * db);
 }
 
+
+// ---------------------------------------------------------------------------
+// On-device vocal biomarker extraction — a faithful JavaScript port of
+// modules/audio_features.py. The point is architectural, not cosmetic:
+// pause behaviour and pitch variability can be computed where the audio
+// is captured, so the numbers can travel without the recording.
+// Runs on the exact same 16 kHz PCM16 data the server-side analyzer
+// would receive, so either path yields equivalent features.
+// ---------------------------------------------------------------------------
+function _vocalPercentile(sortedArr, p) {
+  if (!sortedArr.length) return 0;
+  const pos = (sortedArr.length - 1) * (p / 100);
+  const lo = Math.floor(pos);
+  const hi = Math.min(sortedArr.length - 1, lo + 1);
+  return sortedArr[lo] + (sortedArr[hi] - sortedArr[lo]) * (pos - lo);
+}
+
+function analyzeVocalPcm16(pcm16, sampleRate) {
+  const FRAME_HOP = 0.010, FRAME_WIN = 0.025, MIN_PAUSE_S = 0.25;
+  const F0_WIN = 0.060, F0_MIN_HZ = 75.0, F0_MAX_HZ = 400.0, F0_PEAK_MIN = 0.55;
+  const MAX_SECONDS = 45.0, MAX_PITCH_FRAMES = 1500;
+  if (!pcm16 || !pcm16.length || sampleRate <= 0) return null;
+  const cap = Math.min(pcm16.length, Math.floor(MAX_SECONDS * sampleRate));
+  if (cap < sampleRate / 2) return null;
+  const x = new Float32Array(cap);
+  for (let i = 0; i < cap; i++) x[i] = pcm16[i] / 32768.0;
+
+  // frame RMS
+  const win = Math.max(Math.floor(FRAME_WIN * sampleRate), 1);
+  const hop = Math.max(Math.floor(FRAME_HOP * sampleRate), 1);
+  const rms = [];
+  for (let start = 0; start + win <= cap; start += hop) {
+    let sum = 0;
+    for (let i = start; i < start + win; i++) sum += x[i] * x[i];
+    rms.push(Math.sqrt(sum / win));
+  }
+  if (!rms.length) return null;
+  const sorted = rms.slice().sort((a, b) => a - b);
+  const noise = _vocalPercentile(sorted, 20);
+  const peak = _vocalPercentile(sorted, 90);
+  const floor = Math.max(Math.min(noise * 2.5, peak * 0.3), 0.008);
+  let voicedCount = 0;
+  for (const v of rms) if (v > floor) voicedCount++;
+  const voicedRatio = voicedCount / rms.length;
+  if (voicedRatio < 0.05) return null;
+
+  // pauses: runs of silent frames >= MIN_PAUSE_S
+  let pauses = 0, run = 0;
+  const pauseLengths = [];
+  for (const v of rms) {
+    if (v <= floor) {
+      run++;
+    } else {
+      if (run * FRAME_HOP >= MIN_PAUSE_S) {
+        pauses++;
+        pauseLengths.push(run * FRAME_HOP);
+      }
+      run = 0;
+    }
+  }
+  if (run * FRAME_HOP >= MIN_PAUSE_S) {
+    pauses++;
+    pauseLengths.push(run * FRAME_HOP);
+  }
+
+  // f0 track: normalized autocorrelation of Hanning-windowed 60 ms frames
+  const f0win = Math.floor(F0_WIN * sampleRate);
+  const f0hop = Math.floor(FRAME_HOP * 4 * sampleRate);
+  const lagLo = Math.max(Math.floor(sampleRate / F0_MAX_HZ), 1);
+  const lagHi = Math.floor(sampleRate / F0_MIN_HZ);
+  const hann = new Float32Array(f0win);
+  for (let i = 0; i < f0win; i++) {
+    hann[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (f0win - 1)));
+  }
+  const f0s = [];
+  const step = Math.max(1, Math.floor((cap - f0win) / (f0hop * MAX_PITCH_FRAMES)));
+  const seg = new Float32Array(f0win);
+  for (let start = 0; start + f0win < cap; start += f0hop * step) {
+    let mean = 0;
+    for (let i = 0; i < f0win; i++) mean += x[start + i];
+    mean /= f0win;
+    let energy = 0;
+    for (let i = 0; i < f0win; i++) {
+      seg[i] = (x[start + i] - mean) * hann[i];
+      energy += seg[i] * seg[i];
+    }
+    if (energy / f0win < floor * floor) continue;
+    // biased autocorrelation, normalized by lag-0 (matches numpy FFT version)
+    let ac0 = 0;
+    for (let i = 0; i < f0win; i++) ac0 += seg[i] * seg[i];
+    if (ac0 <= 0) continue;
+    let bestLag = -1, bestVal = 0;
+    for (let lag = lagLo; lag <= lagHi; lag++) {
+      let sum = 0;
+      for (let i = 0; i + lag < f0win; i++) sum += seg[i] * seg[i + lag];
+      const v = sum / ac0;
+      if (v > bestVal) {
+        bestVal = v;
+        bestLag = lag;
+      }
+    }
+    if (bestLag > 0 && bestVal >= F0_PEAK_MIN) f0s.push(sampleRate / bestLag);
+  }
+
+  let f0SdSt = 0;
+  if (f0s.length >= 8) {
+    const sortedF = f0s.slice().sort((a, b) => a - b);
+    const median = _vocalPercentile(sortedF, 50);
+    if (median > 0) {
+      const st = f0s.map((f) => 12 * Math.log2(f / median));
+      const m = st.reduce((a, b) => a + b, 0) / st.length;
+      const variance = st.reduce((a, b) => a + (b - m) * (b - m), 0) / st.length;
+      f0SdSt = Math.sqrt(variance);
+    }
+  }
+
+  const duration = cap / sampleRate;
+  const meanPause = pauseLengths.length
+    ? pauseLengths.reduce((a, b) => a + b, 0) / pauseLengths.length
+    : 0;
+  return {
+    duration_s: Math.round(duration * 100) / 100,
+    voiced_ratio: Math.round(voicedRatio * 1000) / 1000,
+    silence_ratio: Math.round((1 - voicedRatio) * 1000) / 1000,
+    pause_count: pauses,
+    pause_per_min: Math.round((pauses / (duration / 60)) * 10) / 10,
+    mean_pause_s: Math.round(meanPause * 100) / 100,
+    f0_sd_st: Math.round(f0SdSt * 100) / 100,
+  };
+}
+
 // PCM -> 16 kHz Int16 -> WAV helpers for voice-turn upload.
 function resampleTo16k(float32, srcRate) {
   if (!float32.length) return new Int16Array(0);
@@ -1438,6 +1569,12 @@ function createSession(root, parentElement, cfg, setStateValue) {
     }
     const pcm16 = resampleTo16k(merged, audioCtx.sampleRate);
     const wav = encodeWavPcm16(pcm16, 16000);
+    let vocal = null;
+    try {
+      vocal = analyzeVocalPcm16(pcm16, 16000);
+    } catch (err) {
+      vocal = null;
+    }
     vad.awaitingReply = true;
     vad.awaitingSince = performance.now();
     vad.turnSentAt = performance.now() - trailingSilenceTicks * TICK_MS;
@@ -1447,6 +1584,7 @@ function createSession(root, parentElement, cfg, setStateValue) {
       pcm: bytesToBase64(wav),
       ts: Date.now(),
       dur_ms: Math.round((total / audioCtx.sampleRate) * 1000),
+      vocal: vocal || undefined,
     });
   }
 

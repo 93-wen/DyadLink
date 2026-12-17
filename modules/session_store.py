@@ -3,71 +3,156 @@
 A short token is placed in the page URL (?c=...) so it survives refresh
 without relying on browser storage (localStorage can be blocked by
 tracking-prevention settings). Consent flags and merged chat messages are
-kept in a JSON file on the app host; nothing leaves the server.
+kept on the app host; nothing leaves the server.
+
+Storage backend: SQLite (stdlib ``sqlite3``, WAL mode). Compared to the
+previous whole-file JSON blob this gives:
+
+* atomic per-token writes — a crash mid-write can never truncate every
+  visitor's history, and concurrent writers no longer race a
+  read-modify-write cycle over the whole store (mutations run inside
+  ``BEGIN IMMEDIATE`` transactions);
+* no write amplification — updating one token no longer rewrites every
+  other visitor's data;
+* a real migration path — the legacy ``dyadlink_store.json`` is imported
+  once, transparently, on first use.
+
+One row per token, one JSON document per row: the app's access pattern is
+always whole-record reads and writes, so per-column normalization would
+buy nothing here — what SQLite buys is atomicity, isolation and durable
+transactions, which are exactly the properties the JSON file lacked.
 """
 
 import json
+import sqlite3
 import tempfile
-import threading
 import time
 from pathlib import Path
 
-_LOCK = threading.Lock()
 _STORE_PATH = Path(tempfile.gettempdir()) / "dyadlink_store.json"
 _MAX_TOKENS = 500
 _MAX_MESSAGES = 400
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS records (
+    token TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+"""
 
-def _load() -> dict:
+_initialized_paths: set[str] = set()
+
+
+def _db_path() -> Path:
+    """The database lives next to the legacy JSON path (tests monkeypatch
+    ``_STORE_PATH`` for isolation — deriving both paths from it keeps that
+    working)."""
+    return _STORE_PATH.with_suffix(".sqlite3")
+
+
+def _connect() -> sqlite3.Connection:
+    path = _db_path()
+    conn = sqlite3.connect(str(path), timeout=10.0)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    key = str(path)
+    if key not in _initialized_paths:
+        conn.executescript(_SCHEMA)
+        _initialized_paths.add(key)
+        _migrate_legacy(conn)
+    return conn
+
+
+def _migrate_legacy(conn: sqlite3.Connection) -> None:
+    """One-shot import of the pre-SQLite JSON store, so upgrading never
+    strands existing visitors' consent flags or conversations."""
+    legacy = _STORE_PATH
+    if not legacy.exists():
+        return
     try:
-        data = json.loads(_STORE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(legacy.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _save(store: dict) -> None:
-    """Atomic write: temp file + replace, so a crash mid-write never leaves
-    a truncated JSON that silently wipes everyone's history."""
-    import os
-
-    tmp = _STORE_PATH.with_suffix(".tmp")
+        return
+    if not isinstance(data, dict) or not data:
+        return
+    now = time.time()
+    with conn:
+        for token, record in data.items():
+            if not isinstance(token, str) or not isinstance(record, dict):
+                continue
+            conn.execute(
+                "INSERT OR IGNORE INTO records (token, data, updated_at)"
+                " VALUES (?, ?, ?)",
+                (token, json.dumps(record, ensure_ascii=False), now),
+            )
     try:
-        tmp.write_text(json.dumps(store, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, _STORE_PATH)
+        legacy.rename(legacy.with_suffix(".json.migrated"))
     except OSError:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        pass
 
 
-def _record(token: str) -> dict:
-    with _LOCK:
-        store = _load()
-        if token not in store:
-            if len(store) >= _MAX_TOKENS:
-                oldest = next(iter(store))
-                store.pop(oldest, None)
-            store[token] = {}
-            _save(store)
-        return store[token]
+def _read(conn: sqlite3.Connection, token: str) -> dict:
+    row = conn.execute(
+        "SELECT data FROM records WHERE token = ?", (token,)
+    ).fetchone()
+    if not row:
+        return {}
+    try:
+        record = json.loads(row[0])
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _mutate(token: str, fn) -> None:
+    """Read-modify-write one token's record inside a single immediate
+    transaction — atomic across threads *and* processes."""
+    conn = _connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        record = _read(conn, token)
+        if not record:
+            count = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
+            if count >= _MAX_TOKENS:
+                conn.execute(
+                    "DELETE FROM records WHERE token IN"
+                    " (SELECT token FROM records ORDER BY updated_at ASC"
+                    "  LIMIT ?)",
+                    (max(1, count - _MAX_TOKENS + 1),),
+                )
+        fn(record)
+        conn.execute(
+            "INSERT OR REPLACE INTO records (token, data, updated_at)"
+            " VALUES (?, ?, ?)",
+            (token, json.dumps(record, ensure_ascii=False), time.time()),
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def get_record(token: str) -> dict:
     if not token:
         return {}
-    with _LOCK:
-        record = _load().get(token)
-    return record if isinstance(record, dict) else {}
+    conn = _connect()
+    try:
+        return _read(conn, token)
+    finally:
+        conn.close()
 
 
 def set_consent(token: str) -> None:
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+    if not token:
+        return
+
+    def apply(record: dict) -> None:
         record["consent"] = "1"
-        _save(store)
+
+    _mutate(token, apply)
 
 
 def has_consent(token: str) -> bool:
@@ -80,11 +165,13 @@ def get_messages(token: str) -> list[dict]:
 
 
 def save_messages(token: str, messages: list[dict]) -> None:
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+    if not token:
+        return
+
+    def apply(record: dict) -> None:
         record["messages"] = messages[-_MAX_MESSAGES:]
-        _save(store)
+
+    _mutate(token, apply)
 
 
 _MAX_CAPTURES = 16
@@ -100,11 +187,11 @@ def save_captures(token: str, captures: list[dict]) -> None:
     if not token:
         return
     clean = [c for c in captures if isinstance(c, dict)]
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+
+    def apply(record: dict) -> None:
         record["captures"] = clean[-_MAX_CAPTURES:]
-        _save(store)
+
+    _mutate(token, apply)
 
 
 _MAX_SAMPLES = 200
@@ -129,15 +216,15 @@ def append_feature_sample(token: str, sample: dict) -> None:
         return
     if not isinstance(clean.get("ts"), (int, float)):
         clean["ts"] = time.time()
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+
+    def apply(record: dict) -> None:
         samples = record.get("feature_samples")
         if not isinstance(samples, list):
             samples = []
         samples.append(clean)
         record["feature_samples"] = samples[-_MAX_SAMPLES:]
-        _save(store)
+
+    _mutate(token, apply)
 
 
 def get_settings(token: str) -> dict:
@@ -154,11 +241,11 @@ def save_settings(token: str, settings: dict) -> None:
         for key, value in list(settings.items())[:20]
         if isinstance(value, (str, int, float, bool)) or value is None
     }
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+
+    def apply(record: dict) -> None:
         record["settings"] = clean
-        _save(store)
+
+    _mutate(token, apply)
 
 
 def save_extra(token: str, key: str, value) -> None:
@@ -169,15 +256,15 @@ def save_extra(token: str, key: str, value) -> None:
         blob = json.loads(json.dumps(value, ensure_ascii=False))
     except (TypeError, ValueError):
         return
-    with _LOCK:
-        store = _load()
-        record = store.setdefault(token, {})
+
+    def apply(record: dict) -> None:
         extras = record.get("extras")
         if not isinstance(extras, dict):
             extras = {}
         extras[key] = blob
         record["extras"] = extras
-        _save(store)
+
+    _mutate(token, apply)
 
 
 def get_extra(token: str, key: str):
@@ -193,21 +280,20 @@ def clear_observational_data(token: str) -> None:
     keep consent and settings so the visitor can keep using the app."""
     if not token:
         return
-    with _LOCK:
-        store = _load()
-        record = store.get(token)
-        if not isinstance(record, dict):
-            return
+
+    def apply(record: dict) -> None:
         for key in ("messages", "captures", "feature_samples", "extras"):
             record.pop(key, None)
-        _save(store)
+
+    _mutate(token, apply)
 
 
 def clear_token(token: str) -> None:
     if not token:
         return
-    with _LOCK:
-        store = _load()
-        if token in store:
-            del store[token]
-            _save(store)
+    conn = _connect()
+    try:
+        with conn:
+            conn.execute("DELETE FROM records WHERE token = ?", (token,))
+    finally:
+        conn.close()
