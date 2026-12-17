@@ -10,7 +10,7 @@ from modules.ui import render_accessibility, render_global_styles
 
 st.set_page_config(
     page_title="DyadLink",
-    page_icon="static/favicon.png",
+    page_icon="icon.png",
     layout="wide",
     initial_sidebar_state="auto",
 )
