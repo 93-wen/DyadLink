@@ -63,7 +63,10 @@ def render_accessibility() -> None:
     st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
     with st.sidebar:
-        st.caption(tr("a11y_title"))
+        st.markdown(
+            f'<div class="sidebar-section-label">{escape(tr("a11y_title"))}</div>',
+            unsafe_allow_html=True,
+        )
         smaller, larger, reset = st.columns(3)
         if smaller.button(
             tr("a11y_font_smaller"), key="a11y_down", width="stretch"

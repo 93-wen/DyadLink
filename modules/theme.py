@@ -132,6 +132,13 @@ section[data-testid="stSidebar"] {
   border-right: 1px solid var(--line);
   backdrop-filter: blur(10px);
 }
+section[data-testid="stSidebar"] .sidebar-section-label {
+  color: var(--ink) !important;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.25;
+  margin: 0 0 0.25rem;
+}
 section[data-testid="stSidebar"] [data-testid="stSidebarNavLink"] {
   border-radius: 0.7rem;
   color: var(--muted);
@@ -680,4 +687,3 @@ CONTRAST_CSS = """
 .stApp { background: #ffffff !important; }
 .stApp::before { display: none; }
 """
-

@@ -19,6 +19,7 @@ Security notes:
 
 from __future__ import annotations
 
+from html import escape
 import hashlib
 import hmac
 import os
@@ -28,6 +29,7 @@ import tempfile
 import time
 import unicodedata
 import uuid
+from html import escape
 from pathlib import Path
 
 import streamlit as st
@@ -406,7 +408,10 @@ def render_auth_controls() -> None:
         return
     account = current_account()
     with st.sidebar:
-        st.caption(tr("auth_title"))
+        st.markdown(
+            f'<div class="sidebar-section-label">{escape(tr("auth_title"))}</div>',
+            unsafe_allow_html=True,
+        )
         if account:
             notice = st.session_state.pop("auth_notice", None)
             if notice:
